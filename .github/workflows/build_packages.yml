@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
@@ -70,7 +70,7 @@ jobs:
           tar -cf native.tar -C buildAmatsukaze/Amatsukaze .
 
       - name: Upload native tree
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: amatsukaze-native
           path: native.tar
@@ -81,7 +81,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
@@ -113,7 +113,7 @@ jobs:
           tar -cf dotnet.tar -C buildAmatsukaze/Amatsukaze .
 
       - name: Upload .NET tree
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: amatsukaze-dotnet
           path: dotnet.tar
@@ -127,7 +127,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -143,13 +143,13 @@ jobs:
           echo "version_name=${VERSION}" >> $GITHUB_OUTPUT
 
       - name: Download native tree
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: amatsukaze-native
           path: parts
 
       - name: Download .NET tree
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: amatsukaze-dotnet
           path: parts
@@ -160,6 +160,13 @@ jobs:
           curl -fL --retry 3 \
             "https://github.com/rigaya/Amatsukaze/releases/download/1.0.9.0/Amatsukaze_Linux_BasePkg_20261014_x64.tar.xz" \
             -o "parts/basepkg/Amatsukaze_Linux_BasePkg_20261014_x64.tar.xz"
+
+      - name: Download HWEncVppPreviewCLI
+        run: |
+          mkdir -p parts/hwenc_vpp_preview
+          curl -fL --retry 3 \
+            "https://github.com/rigaya/HWEncVppPreview/releases/download/0.02/HWEncVppPreviewCLI_0.02_linux-x64.tar.xz" \
+            -o "parts/hwenc_vpp_preview/HWEncVppPreviewCLI_0.02_linux-x64.tar.xz"
 
       - name: Create package
         id: create_pkg
@@ -173,7 +180,23 @@ jobs:
           basepkg_archive="parts/basepkg/Amatsukaze_Linux_BasePkg_20261014_x64.tar.xz"
           test -s "$basepkg_archive"
           tar -xf "$basepkg_archive" -C pkg
-          docker pull "ghcr.io/${GHCR_OWNER}/amatsukaze-builder:ubuntu2004"
+          # nicojk_ass(別リポジトリ)のリリースから、単一のexeだけを取り込む。
+          # 版はここで決める。展開したexeの--versionが版と一致することを確かめる。
+          NICOJK_ASS_VERSION=0.03
+          NICOJK_ASS_REPO=https://github.com/rigaya/nicojk_ass
+          curl -fL --retry 3 --retry-delay 10 -o nicojk_ass.zip \
+            "${NICOJK_ASS_REPO}/releases/download/${NICOJK_ASS_VERSION}/nicojk_ass-${NICOJK_ASS_VERSION}-linux-x64.zip"
+          python3 -m zipfile -e nicojk_ass.zip nicojk_ass_x
+          chmod 755 nicojk_ass_x/nicojk_ass
+          test "$(./nicojk_ass_x/nicojk_ass --version)" = "nicojk_ass ${NICOJK_ASS_VERSION}"
+          rm -rf pkg/exe_files/nicojk_ass
+          install -m 755 nicojk_ass_x/nicojk_ass pkg/exe_files/nicojk_ass
+          # フィルタプレビューのCLIエンジン(単一実行ファイル)はサーバーと同じ場所へ置く
+          mkdir -p pkg/exe_files
+          tar -xJf parts/hwenc_vpp_preview/HWEncVppPreviewCLI_0.02_linux-x64.tar.xz -C pkg/exe_files HWEncVppPreviewCLI
+          test -x pkg/exe_files/HWEncVppPreviewCLI
+          python3 scripts/check_filter_preview_engine.py pkg/exe_files/HWEncVppPreviewCLI
+          docker pull "ghcr.io/${{ github.repository_owner }}/amatsukaze-builder:ubuntu2004"
           docker run --rm \
             -v "${{ github.workspace }}:/work" \
             -w /work \
@@ -194,13 +217,13 @@ jobs:
           7z h -scrc* ${{ steps.create_pkg.outputs.pkg_name }}
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Amatsukaze_linux_${{ steps.rev.outputs.version_name }}
           path: ${{ steps.create_pkg.outputs.pkg_name }}
 
       - name: Upload Release Asset
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -213,13 +236,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Show Docker info
         run: |

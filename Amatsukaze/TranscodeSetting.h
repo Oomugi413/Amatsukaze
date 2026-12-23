@@ -15,6 +15,7 @@
 #include "StreamUtils.h"
 #include "CoreUtils.hpp"
 #include "InterProcessComm.h"
+#include "NicoJKSource.h"
 
 struct EncoderOptionInfo;
 
@@ -207,10 +208,13 @@ const char* GetCMSuffix(CMType cmtype);
 
 const char* GetNicoJKSuffix(NicoJKType type);
 
+inline constexpr auto TS_ANALYZE_MODE = _T("ts_analyze");
+
 struct Config {
     // 一時フォルダ
     tstring workDir;
     tstring resumeDir;
+    tstring analysisCachePath;
     tstring mode;
     tstring modeArgs; // テスト用
     // 入力ファイルパス（拡張子を含む）
@@ -262,7 +266,10 @@ struct Config {
     // 字幕生成モード
     SUBTITLE_MODE subtitleMode;
     tstring nicoConvAssPath;
+    // --nicoassでNicoConvASSを明示した(Windows)。--nicojkassもあれば、nicojk_assは先行放送のコメントと手動の取得元にだけ使う
+    bool nicoConvAssSpecified = false;
     tstring nicoJKAssPath;
+    NicoJKSourceSpec nicoJKSource;
     tstring nicoConvChSidPath;
     bool exclusiveBatExec;
     tstring preEncBatchFile;
@@ -332,6 +339,8 @@ struct Config {
     tstring divFilePath;
     // CM解析のみ実行時にTrim・分割点情報を入力ディレクトリへコピーする
     bool copyTrimAVS;
+    // chapter_exeの解析結果を入力ディレクトリへ出力する
+    bool outputChapterExe;
     // 検出モード用
     int maxframes;
     // ホストプロセスとの通信用
@@ -354,10 +363,14 @@ public:
         const Config& conf);
 
     tstring getMode() const;
+    bool isTsAnalyzeOnly() const;
+    bool isAnalysisOnly() const;
 
     tstring getModeArgs() const;
 
     tstring getResumeDir() const;
+
+    tstring getAnalysisCachePath() const;
 
     tstring getSrcFilePath() const;
 
@@ -439,8 +452,10 @@ public:
     tstring getNicoConvAssPath() const;
 
     tstring getNicoJKAssPath() const;
+    const NicoJKSourceSpec& getNicoJKSource() const { return conf.nicoJKSource; }
 
     bool isNicoJKAssEnabled() const;
+    bool isNicoConvAssPreferred() const;
 
     tstring getNicoConvChSidPath() const;
 
@@ -539,6 +554,8 @@ public:
     tstring getTrimAVSPath() const;
     tstring getDivFilePath() const;
     bool isCopyTrimAVSEnabled() const;
+    bool isOutputChapterExeEnabled() const;
+    tstring getChapterExeOutputPath(int vindex) const;
 
     bool isWebVTTEnabled() const;
 
@@ -714,6 +731,7 @@ public:
 
 private:
     Config conf;
+    bool vceVaapi = false;
     TempDirectory tmpDir;
     std::vector<CMType> cmtypes;
     std::vector<NicoJKType> nicojktypes;

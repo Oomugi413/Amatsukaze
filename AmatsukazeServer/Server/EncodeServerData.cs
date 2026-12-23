@@ -505,6 +505,8 @@ namespace Amatsukaze.Server
         [DataMember]
         public bool EnableNicoJK { get; set; }
         [DataMember]
+        public int NicoJKReferenceMode { get; set; }
+        [DataMember]
         public bool IgnoreNicoJKError { get; set; }
         [DataMember]
         public bool NicoJKLog { get; set; }
@@ -516,6 +518,8 @@ namespace Amatsukaze.Server
         public bool MoveEDCBFiles { get; set; }
         [DataMember]
         public bool NoRemoveTmp { get; set; }
+        [DataMember]
+        public bool EnableAnalysisReuse { get; set; }
         [DataMember]
         public bool DisableLogFile { get; set; }
         [DataMember]
@@ -1147,6 +1151,12 @@ namespace Amatsukaze.Server
             keyValueBool("自動ビットレート指定", profile.AutoBuffer);
             keyValue("自動ビットレート係数", string.Format("{0}:{1}:{2}", profile.Bitrate.A, profile.Bitrate.B, profile.Bitrate.H264));
             keyValueBool("ニコニコ実況コメントを有効にする", profile.EnableNicoJK);
+            keyValue("アニメの別放送のコメント", profile.NicoJKReferenceMode switch
+            {
+                1 => "置き換える",
+                2 => "統合する",
+                _ => "使用しない"
+            });
             keyValueBool("ニコニコ実況コメントのエラーを無視する", profile.IgnoreNicoJKError);
             keyValueBool("NicoJKログから優先的にコメントを取得する", profile.NicoJKLog);
             keyValue("コメント出力フォーマット", profile.NicoJKFormatMask.ToString());
@@ -1190,6 +1200,7 @@ namespace Amatsukaze.Server
             keyValueBool("エンコードログファイルを出力先に生成しない", profile.DisableLogFile);
             keyValueBool("CM解析ログファイルを出力先に生成する", profile.EnableCMLogFile);
             keyValueBool("一時ファイルを削除せずに残す", profile.NoRemoveTmp);
+            keyValueBool("解析結果を保存・再利用する", profile.EnableAnalysisReuse);
             keyValue("PMT更新によるCM認識", profile.EnablePmtCut
                 ? string.Format("{0}:{1}", profile.PmtCutHeadRate, profile.PmtCutTailRate) : "なし");
             keyValue("ロゴ最長フェードフレーム数指定", profile.EnableMaxFadeLength ? profile.MaxFadeLength.ToString() : "なし");
@@ -1241,6 +1252,8 @@ namespace Amatsukaze.Server
     {
         [DataMember]
         public string AmatsukazePath { get; set; }
+        [DataMember]
+        public string FilterPreviewEnginePath { get; set; }
         [DataMember]
         public string X264Path { get; set; }
         [DataMember]
@@ -1349,6 +1362,9 @@ namespace Amatsukaze.Server
         // CM解析のみ実行時にTrim・分割点情報を入力ディレクトリにコピーする
         [DataMember]
         public bool CopyTrimAVS { get; set; }
+        // chapter_exeの解析結果を入力ディレクトリに<入力ファイル名>.chapter_exe<映像番号>.txtとして出力する
+        [DataMember]
+        public bool OutputChapterExe { get; set; }
         [DataMember]
         public bool SchedulingEnabled { get; set; }
         [DataMember]
@@ -1559,6 +1575,23 @@ namespace Amatsukaze.Server
         DrcsCheck,
         CMCheck,
         TrimAdjust,
+        FilterAdjust,
+    }
+
+    public static class ProcModeExtensions
+    {
+        public static bool IsAnalysisOnly(this ProcMode mode) =>
+            Amatsukaze.Shared.QueueSettingExtensions.IsAnalysisOnly((Amatsukaze.Shared.ProcMode)mode);
+
+        public static bool HasCmAnalysis(this ProcMode mode) =>
+            Amatsukaze.Shared.QueueSettingExtensions.HasCmAnalysis((Amatsukaze.Shared.ProcMode)mode);
+
+        internal static CheckType GetCheckLogType(this ProcMode mode) => mode switch
+        {
+            ProcMode.DrcsCheck => CheckType.DRCS,
+            ProcMode.FilterAdjust => CheckType.TS,
+            _ => CheckType.CM,
+        };
     }
 
     [DataContract]
@@ -1607,7 +1640,7 @@ namespace Amatsukaze.Server
         public List<string> Tags { get; set; }
 
         public bool IsBatch { get { return Mode == ProcMode.Batch || Mode == ProcMode.AutoBatch; } }
-        public bool IsCheck { get { return Mode == ProcMode.DrcsCheck || (Mode == ProcMode.CMCheck || Mode == ProcMode.TrimAdjust); } }
+        public bool IsCheck { get { return Mode == ProcMode.DrcsCheck || Mode.IsAnalysisOnly(); } }
     }
 
     public enum QueueState
@@ -1754,7 +1787,7 @@ namespace Amatsukaze.Server
         }
 
         public bool IsBatch { get { return Mode == ProcMode.Batch || Mode == ProcMode.AutoBatch; } }
-        public bool IsCheck { get { return Mode == ProcMode.DrcsCheck || (Mode == ProcMode.CMCheck || Mode == ProcMode.TrimAdjust); } }
+        public bool IsCheck { get { return Mode == ProcMode.DrcsCheck || Mode.IsAnalysisOnly(); } }
         public bool IsTest { get { return Mode == ProcMode.Test; } }
 
         /// <summary>
@@ -1903,7 +1936,8 @@ namespace Amatsukaze.Server
     public enum CheckType
     {
         DRCS, // DRCSサーチ
-        CM    // CM解析
+        CM,   // CM解析
+        TS    // TS解析
     }
 
     [DataContract]
@@ -1936,6 +1970,7 @@ namespace Amatsukaze.Server
             get {
                 if (Type == CheckType.CM) return "CM解析";
                 else if (Type == CheckType.DRCS) return "DRCSチェック";
+                else if (Type == CheckType.TS) return "TS解析";
                 else return "不明";
             }
         }

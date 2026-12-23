@@ -117,6 +117,9 @@ namespace Amatsukaze.Server
         // ロゴファイルやJLSコマンドファイルを監視するスレッド
         private Task watchFileThread;
         private BufferBlock<int> watchFileQ = new BufferBlock<int>();
+        // 起動直後の投入でプロファイルが未選択にならないよう、初回のファイル走査を待つ。
+        private readonly TaskCompletionSource<bool> firstFileScan = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         private bool serviceListUpdated;
 
         // 設定を保存するスレッド
@@ -1451,11 +1454,28 @@ namespace Amatsukaze.Server
                 if (!Util.IsServerLinux())
                     setting.NicoConvASSPath = GetExePath(basePath, "NicoConvASS");
             }
+            // nicojk_assは exe_files/nicojk_ass(.exe) に置く。
+            // 古い版の設定は nicojk_ass.py(実行モジュールと同じフォルダ、または nicojk_ass/ の下)や nicojk_ass/nicojk_ass(.exe) を指しているので、
+            // そのファイルがなくなっていれば新しい既定値に直す。
+            var nicoJKAssExeName = Util.IsServerWindows() ? "nicojk_ass.exe" : "nicojk_ass";
+            var nicoJKAssDefaultPath = Path.Combine(basePath, nicoJKAssExeName);
+            if (!string.IsNullOrEmpty(setting.NicoJKAssPath)
+                && !File.Exists(setting.NicoJKAssPath)
+                && File.Exists(nicoJKAssDefaultPath))
+            {
+                var pathComparison = Util.IsServerWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                var fullPath = Path.GetFullPath(setting.NicoJKAssPath);
+                if (string.Equals(fullPath, Path.GetFullPath(Path.Combine(basePath, "nicojk_ass.py")), pathComparison)
+                    || string.Equals(fullPath, Path.GetFullPath(Path.Combine(basePath, "nicojk_ass", "nicojk_ass.py")), pathComparison)
+                    || string.Equals(fullPath, Path.GetFullPath(Path.Combine(basePath, "nicojk_ass", nicoJKAssExeName)), pathComparison))
+                {
+                    setting.NicoJKAssPath = nicoJKAssDefaultPath;
+                }
+            }
             if (string.IsNullOrEmpty(setting.NicoJKAssPath))
             {
-                var nicoJKAssPath = Path.Combine(basePath, "nicojk_ass.py");
-                if (File.Exists(nicoJKAssPath))
-                    setting.NicoJKAssPath = nicoJKAssPath;
+                if (File.Exists(nicoJKAssDefaultPath))
+                    setting.NicoJKAssPath = nicoJKAssDefaultPath;
             }
             if (string.IsNullOrEmpty(setting.SCRenamePath))
             {
@@ -1898,7 +1918,7 @@ namespace Amatsukaze.Server
             checkLogFile.Save(checkLogData.Items);
         }
 
-        private static string GetEncoderPath(EncoderType encoderType, Setting setting)
+        internal static string GetEncoderPath(EncoderType encoderType, Setting setting)
         {
             if (encoderType == EncoderType.x264)
             {
@@ -2054,6 +2074,84 @@ namespace Amatsukaze.Server
             }
         }
 
+        // アニメ(ARIBのジャンル大分類7)で、プロファイルが別放送のコメントを使う設定のときの--nicojk-altの値
+        internal static string GetNicoJKAltMode(ProfileSetting profile, IEnumerable<GenreItem> genre)
+        {
+            if (!profile.EnableNicoJK || profile.NicoJKReferenceMode is not (1 or 2)) return null;
+            if (genre?.Any(g => g.Space == (int)GenreSpace.ARIB && g.Level1 == 7) != true) return null;
+            return profile.NicoJKReferenceMode == 1 ? "replace" : "merge";
+        }
+
+        // 実況の変換ツールの引数。WindowsでNicoConvASSを設定していればNicoConvASSを使う。
+        // 別放送のコメントはnicojk_assだけが対応するので、使う設定ならNicoConvASSのときもnicojk_assを渡す
+        // (CLIは、通常の取得をNicoConvASSで行い、別放送のコメントにnicojk_assを使う。手動の指定の有無はCLIが見る)。
+        internal static string GetNicoJKToolArguments(bool isWindows, string nicoConvAssPath, string nicoJKAssPath, string nicoJKAlt, string programTitle = null)
+        {
+            var useNicoConvAss = isWindows && !string.IsNullOrEmpty(nicoConvAssPath);
+            var useAlt = !string.IsNullOrEmpty(nicoJKAlt) && (!useNicoConvAss || !string.IsNullOrEmpty(nicoJKAssPath));
+            var sb = new StringBuilder();
+            if (useAlt)
+            {
+                sb.Append(" --nicojk-alt ").Append(nicoJKAlt);
+                if (!string.IsNullOrEmpty(programTitle))
+                {
+                    sb.Append(" --nicojk-program-title \"")
+                        .Append(programTitle.Replace('"', ' ').Replace('\\', ' ')).Append('"');
+                }
+            }
+            if (useNicoConvAss)
+            {
+                sb.Append(" --nicoass \"").Append(nicoConvAssPath).Append("\"");
+            }
+            if (!useNicoConvAss || useAlt)
+            {
+                sb.Append(" --nicojkass \"").Append(nicoJKAssPath).Append("\"");
+            }
+            return sb.ToString();
+        }
+
+        internal static string GetNicoJKProgramStartArgument(bool enabled, DateTime programStart)
+        {
+            if (!enabled || programStart <= new DateTime(2000, 1, 1)) return "";
+            // EITの年月日時分秒は実行環境のタイムゾーンにかかわらずJSTとして扱う。
+            var jst = DateTime.SpecifyKind(programStart, DateTimeKind.Unspecified);
+            var unixTime = new DateTimeOffset(jst, TimeSpan.FromHours(9)).ToUnixTimeSeconds();
+            return " --nicojk-program-start " + unixTime.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private static void AppendTsAnalysisArgs(StringBuilder sb, ProfileSetting profile, bool loadV2)
+        {
+            string[] decoderNames = new string[] { "default", "QSV", "CUVID" };
+            if (!loadV2)
+            {
+                decoderNames[1] = "default";
+            }
+            if (profile.Mpeg2Decoder != DecoderType.Default)
+            {
+                sb.Append("  --mpeg2decoder ");
+                sb.Append(decoderNames[(int)profile.Mpeg2Decoder]);
+            }
+
+            if (profile.H264Deocder != DecoderType.Default)
+            {
+                sb.Append("  --h264decoder ");
+                sb.Append(decoderNames[(int)profile.H264Deocder]);
+            }
+
+            if (profile.HEVCDecoder != DecoderType.Default)
+            {
+                sb.Append("  --hevcdecoder ");
+                sb.Append(decoderNames[(int)profile.HEVCDecoder]);
+            }
+            if(profile.EnablePmtCut)
+            {
+                sb.Append(" --pmt-cut ")
+                    .Append(profile.PmtCutHeadRate / 100)
+                    .Append(":")
+                    .Append(profile.PmtCutTailRate / 100);
+            }
+        }
+
         internal string MakeAmatsukazeArgs(
             ProcMode mode,
             ProfileSetting profile,
@@ -2062,10 +2160,10 @@ namespace Amatsukaze.Server
             string src, string srcOrg, string dst, string json,
             VideoStreamFormat streamFormat,
             int serviceId, string[] logofiles,
-            bool ignoreNoLogo, string jlscommand, string jlsopt, string ceopt, string trimavs, string divfile, string resumeDir, string batDir,
-            string inHandle, string outHandle, int pid)
+            bool ignoreNoLogo, string jlscommand, string jlsopt, string ceopt, string trimavs, string divfile, string resumeDir, string analysisCachePath, string batDir,
+            string inHandle, string outHandle, int pid, DateTime programStart = default, string nicoJKAlt = null, string programTitle = null)
         {
-            if ((mode != ProcMode.CMCheck && mode != ProcMode.TrimAdjust) && mode != ProcMode.DrcsCheck && profile != null)
+            if (!mode.IsAnalysisOnly() && mode != ProcMode.DrcsCheck && profile != null)
             {
                 CheckDoubleDeinterlace(profile);
             }
@@ -2085,7 +2183,11 @@ namespace Amatsukaze.Server
                 loadV2 = true;
             }
 
-            if ((mode == ProcMode.CMCheck || mode == ProcMode.TrimAdjust))
+            if (mode == ProcMode.FilterAdjust)
+            {
+                sb.Append(" --mode ts_analyze");
+            }
+            else if (mode.HasCmAnalysis())
             {
                 sb.Append(" --mode cm");
             }
@@ -2154,6 +2256,13 @@ namespace Amatsukaze.Server
                 sb.Append(" --subtitles");
             }
             else {
+                AppendTsAnalysisArgs(sb, profile, loadV2);
+                if (mode == ProcMode.FilterAdjust)
+                {
+                    sb.Append(" -w \"").Append(workPath).Append("\" --no-remove-tmp");
+                    return sb.ToString();
+                }
+
                 int outputMask = profile.OutputMask;
                 if (outputMask == 0)
                 {
@@ -2170,7 +2279,7 @@ namespace Amatsukaze.Server
                     .Append(outputMask);
 
 
-                if ((mode == ProcMode.CMCheck || mode == ProcMode.TrimAdjust))
+                if (mode.HasCmAnalysis())
                 {
                     sb.Append(" --chapter");
                     // CM解析のみでも、プロファイルでチャプター出力が有効ならチャプターファイルを出力する
@@ -2325,6 +2434,7 @@ namespace Amatsukaze.Server
                     if (profile.EnableNicoJK)
                     {
                         sb.Append(" --nicojk");
+                        sb.Append(GetNicoJKProgramStartArgument(profile.EnableNicoJK, programStart));
                         if (profile.IgnoreNicoJKError)
                         {
                             sb.Append(" --ignore-nicojk-error");
@@ -2335,11 +2445,8 @@ namespace Amatsukaze.Server
                         }
                         sb.Append(" --nicojkmask ")
                             .Append(profile.NicoJKFormatMask);
-                        var useNicoConvAss = !Util.IsServerLinux()
-                            && !string.IsNullOrEmpty(setting.NicoConvASSPath);
-                        sb.Append(useNicoConvAss ? " --nicoass \"" : " --nicojkass \"")
-                            .Append(useNicoConvAss ? setting.NicoConvASSPath : setting.NicoJKAssPath)
-                            .Append("\"");
+                        sb.Append(GetNicoJKToolArguments(!Util.IsServerLinux(),
+                            setting.NicoConvASSPath, setting.NicoJKAssPath, nicoJKAlt, programTitle));
                     }
 
                     if(profile.FilterOption == FilterOption.Setting)
@@ -2427,7 +2534,7 @@ namespace Amatsukaze.Server
                         }
 
                     }
-                } // if ((mode != ProcMode.CMCheck && mode != ProcMode.TrimAdjust))
+                } // if (!mode.HasCmAnalysis())
 
                 if (!profile.DisableSubs)
                 {
@@ -2517,28 +2624,6 @@ namespace Amatsukaze.Server
                         .Append("\"");
                 }
 
-                string[] decoderNames = new string[] { "default", "QSV", "CUVID" };
-                if (!loadV2)
-                {
-                    decoderNames[1] = "default";
-                }
-                if (profile.Mpeg2Decoder != DecoderType.Default)
-                {
-                    sb.Append("  --mpeg2decoder ");
-                    sb.Append(decoderNames[(int)profile.Mpeg2Decoder]);
-                }
-
-                if (profile.H264Deocder != DecoderType.Default)
-                {
-                    sb.Append("  --h264decoder ");
-                    sb.Append(decoderNames[(int)profile.H264Deocder]);
-                }
-
-                if (profile.HEVCDecoder != DecoderType.Default)
-                {
-                    sb.Append("  --hevcdecoder ");
-                    sb.Append(decoderNames[(int)profile.HEVCDecoder]);
-                }
                 if (ignoreNoLogo)
                 {
                     sb.Append(" --ignore-no-logo");
@@ -2581,12 +2666,9 @@ namespace Amatsukaze.Server
                 {
                     sb.Append(" --copy-trimavs");
                 }
-                if(profile.EnablePmtCut)
+                if (setting.OutputChapterExe)
                 {
-                    sb.Append(" --pmt-cut ")
-                        .Append(profile.PmtCutHeadRate / 100)
-                        .Append(":")
-                        .Append(profile.PmtCutTailRate / 100);
+                    sb.Append(" --output-chapter-exe");
                 }
                 if (profile.EnableMaxFadeLength)
                 {
@@ -2603,6 +2685,10 @@ namespace Amatsukaze.Server
                 if (string.IsNullOrEmpty(resumeDir) == false)
                 {
                     sb.Append(" --resume-dir \"").Append(resumeDir).Append("\"");
+                }
+                if (profile.EnableAnalysisReuse && string.IsNullOrEmpty(analysisCachePath) == false)
+                {
+                    sb.Append(" --analysis-cache \"").Append(analysisCachePath).Append("\"");
                 }
                 if (AppData_.setting.ExclusiveBatExec)
                 {
@@ -2704,30 +2790,25 @@ namespace Amatsukaze.Server
             return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         }
 
-        private static void CheckPath(string name, string path)
+        internal static bool ConfiguredPathExists(string path)
         {
             if (string.IsNullOrEmpty(path))
-                return;
-
+                return false;
             if (File.Exists(path))
-                return;
+                return true;
+            if (!Util.IsServerLinux() || Path.IsPathRooted(path))
+                return false;
 
-            // Linux環境の場合、PATHもチェック
-            if (Util.IsServerLinux())
-            {
-                var pathEnv = Environment.GetEnvironmentVariable("PATH");
-                if (!string.IsNullOrEmpty(pathEnv))
-                {
-                    foreach (var dir in pathEnv.Split(':'))
-                    {
-                        var fullPath = Path.Combine(dir, path);
-                        if (File.Exists(fullPath))
-                            return;
-                    }
-                }
-            }
+            // Linuxの自動検出で保存された実行ファイル名も確認する。
+            var pathEnv = Environment.GetEnvironmentVariable("PATH");
+            return !string.IsNullOrEmpty(pathEnv) && pathEnv.Split(':')
+                .Any(directory => File.Exists(Path.Combine(directory, path)));
+        }
 
-            throw new InvalidOperationException(name + "パスが無効です: " + path);
+        private static void CheckPath(string name, string path)
+        {
+            if (!string.IsNullOrEmpty(path) && !ConfiguredPathExists(path))
+                throw new InvalidOperationException(name + "パスが無効です: " + path);
         }
 
         private static void CheckDoubleDeinterlace(ProfileSetting profile)
@@ -2786,7 +2867,7 @@ namespace Amatsukaze.Server
             CheckPath("ChapterExe", setting.ChapterExePath);
             CheckPath("JoinLogoScp", setting.JoinLogoScpPath);
             CheckPath("NicoConvAss", setting.NicoConvASSPath);
-            CheckPath("nicojk_ass.py", setting.NicoJKAssPath);
+            CheckPath("nicojk_ass", setting.NicoJKAssPath);
             CheckPath("tsMuxeR", setting.TsMuxeRPath);
             CheckPath("SCRename.vbs", setting.SCRenamePath);
             CheckPath("AutoVfr.exe", setting.AutoVfrPath);
@@ -2928,15 +3009,17 @@ namespace Amatsukaze.Server
                 {
                     if (Util.IsServerLinux() && string.IsNullOrEmpty(setting.NicoJKAssPath))
                     {
-                        throw new ArgumentException("nicojk_ass.pyパスが設定されていません");
+                        throw new ArgumentException("nicojk_assパスが設定されていません");
                     }
                     if (!Util.IsServerLinux()
                         && string.IsNullOrEmpty(setting.NicoConvASSPath)
                         && string.IsNullOrEmpty(setting.NicoJKAssPath))
                     {
-                        throw new ArgumentException("NicoConvASSまたはnicojk_ass.pyのパスが設定されていません");
+                        throw new ArgumentException("NicoConvASSまたはnicojk_assのパスが設定されていません");
                     }
+                    // exeは直接起動するので、Pythonが要るのは.pyを指定したときだけ
                     if (!string.IsNullOrEmpty(setting.NicoJKAssPath)
+                        && setting.NicoJKAssPath.EndsWith(".py", StringComparison.OrdinalIgnoreCase)
                         && (Util.IsServerLinux() || string.IsNullOrEmpty(setting.NicoConvASSPath)))
                     {
                         PythonExecutableResolver.ResolveOrThrow("nicojk_ass.py");
@@ -3031,6 +3114,7 @@ namespace Amatsukaze.Server
         {
             try
             {
+                await firstFileScan.Task;
                 while (await queueQ.OutputAvailableAsync())
                 {
                     string requestId = null;
@@ -3387,6 +3471,7 @@ namespace Amatsukaze.Server
                                 .ToArray();
 
                             var initialUpdate = (profiles.Count == 0);
+                            var profilesChanged = false;
 
                             foreach (var name in newProfiles.Union(profiles.Keys.ToArray(), StringComparer.OrdinalIgnoreCase))
                             {
@@ -3400,6 +3485,7 @@ namespace Amatsukaze.Server
                                         profile.Name = name;
                                         profile.LastUpdate = File.GetLastWriteTime(filepath);
                                         profiles.Add(profile.Name, profile);
+                                        profilesChanged = true;
                                         await Client.OnProfile(new ProfileUpdate()
                                         {
                                             Type = UpdateType.Add,
@@ -3416,6 +3502,7 @@ namespace Amatsukaze.Server
                                     // 削除された
                                     var profile = profiles[name];
                                     profiles.Remove(name);
+                                    profilesChanged = true;
                                     await Client.OnProfile(new ProfileUpdate()
                                     {
                                         Type = UpdateType.Remove,
@@ -3434,6 +3521,8 @@ namespace Amatsukaze.Server
                                             profile = ReadProfile(filepath);
                                             profile.Name = name;
                                             profile.LastUpdate = lastUpdate;
+                                            profiles[name] = profile;
+                                            profilesChanged = true;
                                             await Client.OnProfile(new ProfileUpdate()
                                             {
                                                 Type = UpdateType.Update,
@@ -3456,6 +3545,7 @@ namespace Amatsukaze.Server
                                 SaveProfile(filepath, profile);
                                 profile.LastUpdate = File.GetLastWriteTime(filepath);
                                 profiles.Add(profile.Name, profile);
+                                profilesChanged = true;
                                 await Client.OnProfile(new ProfileUpdate()
                                 {
                                     Type = UpdateType.Add,
@@ -3467,6 +3557,12 @@ namespace Amatsukaze.Server
                                 // 初回の更新時はプロファイル関連付けを
                                 // 更新するため再度設定を送る
                                 await RequestSetting();
+                            }
+                            if (profilesChanged)
+                            {
+                                var waits = new List<Task>();
+                                UpdateQueueItems(waits);
+                                await Task.WhenAll(waits);
                             }
                         }
                     }
@@ -3490,6 +3586,8 @@ namespace Amatsukaze.Server
                         }
                     }
 
+                    firstFileScan.TrySetResult(true);
+
                     if (await Task.WhenAny(completion, Task.Delay(2000)) == completion)
                     {
                         // 終了
@@ -3501,6 +3599,10 @@ namespace Amatsukaze.Server
             {
                 await FatalError(
                     "WatchFileThreadがエラー終了しました", exception);
+            }
+            finally
+            {
+                firstFileScan.TrySetResult(true);
             }
         }
 
@@ -3680,6 +3782,37 @@ namespace Amatsukaze.Server
             {
                 profile.RenameFormat = "$SCtitle$\\$SCtitle$ $SCpart$第$SCnumber$話 「$SCsubtitle$」 ($SCservice$) [$SCdate$]";
             }
+        }
+
+        public Task SaveFilterPreviewProfile(ProfileSetting edited, string destination, bool saveAs, string target = null)
+        {
+            if (edited == null || string.IsNullOrWhiteSpace(edited.Name))
+                throw new ArgumentException("元のプロファイルが指定されていません");
+            var name = saveAs ? destination : target ?? edited.Name;
+            if (string.IsNullOrWhiteSpace(name) || name == "." || name == ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Contains('/') || name.Contains('\\'))
+                throw new ArgumentException("プロファイル名が不正です");
+            var sourceName = saveAs ? edited.Name : name;
+            if (!profiles.TryGetValue(sourceName, out var source))
+            {
+                if (saveAs || target == null)
+                    throw new InvalidOperationException("元のプロファイルが見つかりません");
+                throw new InvalidOperationException("上書き先のプロファイル「" + sourceName + "」が見つかりません");
+            }
+            if (!saveAs) name = source.Name;
+            if (saveAs && (profiles.ContainsKey(name) || File.Exists(GetProfilePath(GetProfileDirectoryPath(), name))))
+                throw new InvalidOperationException("同じ名前のプロファイルが既に存在します");
+            var profile = Amatsukaze.Server.Rest.FilterPreviewProfile.Apply(source, edited, name);
+            CheckDoubleDeinterlace(profile);
+            var path = GetProfilePath(GetProfileDirectoryPath(), name);
+            SaveProfile(path, profile);
+            profile.LastUpdate = File.GetLastWriteTime(path);
+            profiles[name] = profile;
+            var waits = new List<Task>();
+            UpdateQueueItems(waits);
+            var update = new ProfileUpdate { Type = saveAs ? UpdateType.Add : UpdateType.Update, Profile = profile };
+            waits.Add(Client.OnProfile(update));
+            waits.Add(NotifyMessage("プロファイル「" + name + "」のフィルタを保存しました", false));
+            return Task.WhenAll(waits);
         }
 
         public Task SetProfile(ProfileUpdate data)

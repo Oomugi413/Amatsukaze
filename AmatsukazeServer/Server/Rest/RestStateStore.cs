@@ -500,7 +500,8 @@ namespace Amatsukaze.Server.Rest
                 }
 
                 var minVersion = queueChanges[0].Version;
-                if (sinceVersion < minVersion)
+                // 直前のバージョンからは保持中の先頭イベントを引き継げる。
+                if (sinceVersion < minVersion - 1)
                 {
                     return new Amatsukaze.Shared.QueueChangesView()
                     {
@@ -1009,8 +1010,30 @@ namespace Amatsukaze.Server.Rest
                     Children = null
                 }).ToList(),
                 GenreNames = item.Genre?.Select(g => SubGenre.GetDisplayGenre(g)?.FullName ?? SubGenre.GetUnknownFullName(g)).ToList(),
-                CanTrimAdjust = (item.Mode == ProcMode.Batch || item.Mode == ProcMode.AutoBatch || (item.Mode == ProcMode.CMCheck || item.Mode == ProcMode.TrimAdjust)) && item.State == QueueState.Complete
+                CanTrimAdjust = item.State == QueueState.Complete && (item.IsBatch || item.Mode.HasCmAnalysis()),
+                CanFilterAdjust = CanFilterAdjust(item)
             };
+        }
+
+        private static bool CanFilterAdjust(QueueItem item) =>
+            item.State == QueueState.Complete && (item.IsBatch || item.Mode.IsAnalysisOnly());
+
+        internal List<(Amatsukaze.Shared.FilterPreviewSource Source, string Log)> GetFilterPreviewCandidates()
+        {
+            lock (sync)
+            {
+                // 通常のエンコードは一時フォルダを残す設定のときだけ候補にし、消えたもののログを読まない。
+                return queueItems.Where(item => item != null && !string.IsNullOrEmpty(item.SrcPath) && CanFilterAdjust(item)
+                        && (item.Mode.IsAnalysisOnly() || item.Profile?.NoRemoveTmp == true))
+                    .OrderByDescending(item => item.EncodeFinish).ThenByDescending(item => item.Id)
+                    .Select(item => (new Amatsukaze.Shared.FilterPreviewSource
+                    {
+                        QueueItemId = item.Id,
+                        FileName = item.FileName,
+                        Mode = (Amatsukaze.Shared.ProcMode)item.Mode,
+                        ProfileName = item.Profile?.Name ?? item.ProfileName,
+                    }, ResolveTaskLogPath(item))).ToList();
+            }
         }
 
         private static string GetStateLabel(QueueItem item)
@@ -1022,6 +1045,8 @@ namespace Amatsukaze.Server.Rest
                 case QueueState.Encoding:
                     switch (item.Mode)
                     {
+                        case ProcMode.FilterAdjust:
+                            return "TS解析中→" + (item.ConsoleId + 1);
                         case ProcMode.TrimAdjust:
                         case ProcMode.CMCheck:
                             return "CM解析中→" + (item.ConsoleId + 1);
@@ -1338,6 +1363,15 @@ namespace Amatsukaze.Server.Rest
             {
                 return null;
             }
+            // 実行後バッチ中は今回の履歴がまだ登録されていない。
+            // 開始日時があるキューは今回のログだけを参照し、古いキャッシュへ戻らない。
+            if (item.EncodeStart != DateTime.MinValue)
+            {
+                var path = item.IsCheck
+                    ? encodeServer.GetCheckLogFileBase(item.EncodeStart) + ".txt"
+                    : encodeServer.GetLogFileBase(item.EncodeStart) + ".txt";
+                return File.Exists(path) ? path : null;
+            }
             if (item.IsCheck)
             {
                 var check = FindCheckLog(item);
@@ -1352,16 +1386,6 @@ namespace Amatsukaze.Server.Rest
                 if (log != null)
                 {
                     return encodeServer.GetLogFileBase(log.EncodeStartDate) + ".txt";
-                }
-            }
-            if (item.EncodeStart != DateTime.MinValue)
-            {
-                var path = item.IsCheck
-                    ? encodeServer.GetCheckLogFileBase(item.EncodeStart) + ".txt"
-                    : encodeServer.GetLogFileBase(item.EncodeStart) + ".txt";
-                if (File.Exists(path))
-                {
-                    return path;
                 }
             }
             return null;
@@ -1395,7 +1419,7 @@ namespace Amatsukaze.Server.Rest
             {
                 return null;
             }
-            var targetType = item.Mode == ProcMode.DrcsCheck ? CheckType.DRCS : CheckType.CM;
+            var targetType = item.Mode.GetCheckLogType();
             var logs = checkLogItems
                 .Where(x => x != null && x.SrcPath == item.SrcPath && x.Type == targetType)
                 .ToList();
@@ -1411,7 +1435,8 @@ namespace Amatsukaze.Server.Rest
                     return exact;
                 }
             }
-            return logs.OrderByDescending(x => x.CheckStartDate).FirstOrDefault();
+            // フィルタ調整は旧CMモードのログもあるので、時刻が違うTS解析ログへの代替を避ける。
+            return item.Mode == ProcMode.FilterAdjust ? null : logs.OrderByDescending(x => x.CheckStartDate).FirstOrDefault();
         }
 
         private static List<string> ReadLogFileLines(string path)
@@ -1599,6 +1624,7 @@ namespace Amatsukaze.Server.Rest
             {
                 sb.Append(item.Id).Append('|')
                   .Append(item.State).Append('|')
+                  .Append(item.Mode).Append('|')
                   .Append(GetStateLabel(item)).Append('|')
                   .Append(item.FileName ?? "").Append('|')
                   .Append(item.ServiceName ?? "").Append('|')

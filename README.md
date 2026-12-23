@@ -56,13 +56,15 @@ x264, x265, SVT-AV1, QSVEnc, NVEnc, VCEEnc, x262
 
 - 各出力mp4(mkv)が単一フォーマットになるように必要に応じて分割
 - タイムスタンプを元にAAC音声を無劣化で再構築
-- デュアルモノAACを２つのモノラルAACに無劣化分離
+- デュアルモノAACを2つのモノラルAACに無劣化分離
 - 字幕をSRT、ASS、PGS、VTTに変換
 - Whisperによる文字起こしでSRT字幕を追加
-- ニコニコ実況や2ch実況のコメントをASS字幕として追加（NicoConvAss/nicojk_ass.py使用）
+- ニコニコ実況や2ch実況のコメントをASS字幕として追加（NicoConvAss/nicojk_ass使用）
+- アニメの別放送のニコニコ実況コメントの統合
 - 独自Avisynthソースクリップによる安定したチャプター・CM解析
+- 並行処理を用いた高速なロゴ・CM解析
 - ts構造を維持した映像部分のみの圧縮 (tsreplace使用)
-- MPEG2ソースの再エンコード範囲をCMカット境界周辺に抑え、それ以外を無劣化でコピー
+- MPEG2ソースの再エンコード範囲をCMカット境界周辺に抑え、それ以外を無劣化でコピー (いわゆるスマートレンダリング)
 - CMと本編の分離出力
 - CMに本編とは別のビットレートを適用（一部エンコーダで制限あり）
 - 複数話構成の番組を各話で分割
@@ -72,13 +74,14 @@ x264, x265, SVT-AV1, QSVEnc, NVEnc, VCEEnc, x262
 - チャンネルやジャンルからプロファイルを自動選択
 - SCRenameによるリネームやジャンルごとにフォルダ分け
 - 複数映像チャンネルが入ってるTSファイルは全チャンネル認識してエンコード
-- AviSynthスクリプトによるフィルタ処理
+- AviSynthスクリプトやGPUフィルタ(QSVEnc/NVEnc/VCEEncの内蔵フィルタ)によるフィルタ処理
+- 各フィルタ処理のプレビュー機能
 - マルチパステレシネ判定によるVFR化
 - x265の疑似VFRレートコントロール
 - 高ビットフィルタ処理およびエンコード
 - MPEG2ソースの量子化パラメータを使ったノイズリダクション
 - 複数エンコーダの並列実行およびスケジューリング
-- HWエンコードでのファイル分割並列エンコード(```--parallel``` / ```--enc-parallel```)
+- ファイル分割並列エンコード(```--parallel``` / ```--enc-parallel```)による高速化
 - EDCBからの録画後自動エンコード
 
 ## 使い方
@@ -365,6 +368,18 @@ ver0.4.0.0よりエンコード設定はプロファイルに保存されます�
 プロファイルは`profile`フォルダに保存されます。
 他のAmatsukazeで保存したプロファイルを`profile`フォルダに入れてやればプロファイルが追加されて選べるようになります。
 
+#### 解析結果の保存・再利用
+
+保存済みbasenameとhashを現在の `logo` フォルダ内のファイルと照合します。欠落・変更などで照合できない場合は通常解析へ戻ります。
+
+プロファイルの「解析結果を保存・再利用する」を有効にすると、対応するタスクで入力TSと同じディレクトリに `<TSファイル名>.amt_analysis.dat` を保存し、次回は照合に一致したロゴ解析結果を再利用します。初期状態では無効です。コマンドラインでは `--analysis-cache <ファイルパス>` に解析キャッシュのパスを指定できます。
+
+入力TSと同じディレクトリに保存する解析キャッシュはWindows/Linux共通のv1形式です。UTF-8文字列、固定幅little-endian整数、1 byteの真偽値、IEEE 754 binary64、FILETIMEの100 ns単位時刻で保存します。入力・設定の照合情報に加えて、basenameと実際に読み込んだlogo bytesのSHA-256を持つlogo table、通常/消去候補index、映像ごとのframe count・選択logo index・解析時の走査範囲・LogoFrame bytesを保存します。ロゴキャッシュがヒットした回は解析キャッシュを更新しないため、保存内容が現在の実行結果とは限りません。絶対ロゴパスとJLS結果（Trim/Div）は保存しません。
+
+`--resume-dir` は別の再開経路で、一時フォルダのv4 manifestに入力・設定の照合情報、映像ごとのframe countと選択ロゴpath、Trim/Divを保存します。この経路の保存項目と復元動作は従来どおりです。入力TSと同じディレクトリに保存する解析キャッシュの再利用で省略するのはロゴ解析のみです。無音・シーンチェンジ解析はChapterExeで実行し、CM解析ではjoin_logo_scpを実行してTrim・分割点・詳細ログを作成します。
+
+基本設定の「chapter_exeの解析結果を入力ディレクトリに出力する」を有効にすると、ChapterExeの解析結果（`chapter_exe<N>.txt` の内容）を入力TSと同じディレクトリに `<TSファイル名>.chapter_exe<N>.txt` として映像ごとに出力します。初期状態では無効です。コマンドラインでは `--output-chapter-exe` を指定できます。出力先への書き込みに失敗した場合はログに警告を出し、処理は続行します。
+
 エンコード設定では、下記マクロが使用可能です。エンコード設定に記載すると、実行時に置き換えられて実行します。
 
 | マクロ                        | 説明 |
@@ -539,6 +554,31 @@ AddTaskの終了コードは、`0`がタスク追加成功 (エンコード完�
 
 ### ニコニコ実況
 
+nicojk_assかNicoConvAssのどちらかを使用します。
+
+- Windows/Linux環境 (nicojk_ass)
+
+  同梱の[nicojk_ass](https://github.com/rigaya/nicojk_ass)を使用してass字幕変換を行います。なお、WindowsではNicoConvAssのパスが設定されている場合はNicoConvAssを優先します。
+
+  nicojk_assの出力はNicoConvAssの出力と完全互換ではないほか、細かい調整を行うことはできません。
+
+  - 設定方法
+  
+    1. 基本設定で、nicojk_assのパス(`exe_files/nicojk_ass`。Windowsは`nicojk_ass.exe`)を設定
+    
+    2. プロファイルでニコニコ実況コメントを有効化
+   
+    これでOKです。
+
+  プロファイルの「NicoJKログから優先的にコメントを取得する」を有効にする場合は、サーバーで使う`nicojk_ass`の実行ファイルまたはスクリプトと同じフォルダに`nicojk_ass.toml`を置きます。`dirs`には`jk1`などのチャンネル別フォルダを含むログのルートを指定します。
+
+  ```toml
+  [nicojk_log]
+  dirs = ['/var/local/nicojk']
+  ```
+
+  取得範囲にログがなければ、過去ログAPIからコメントを取得します。
+
 - Windows環境 (NicoConvAss)
 
   [NicoConvAss](http://vb45wb5b.seesaa.net/)を使って[ニコニコ実況](http://jk.nicovideo.jp/)コメントの過去ログをASS字幕として追加できます。
@@ -549,11 +589,11 @@ AddTaskの終了コードは、`0`がタスク追加成功 (エンコード完�
     
     2. NicoConvAss.exeへのパスを設定
     
-    <img src="https://i.imgur.com/uL4TJm9.png" width="405">
+       <img src="https://i.imgur.com/uL4TJm9.png" width="405">
     
     3. ニコニコ実況コメントを有効化
     
-    <img src="https://i.imgur.com/ZFyOn5l.png" width="445">
+       <img src="https://i.imgur.com/ZFyOn5l.png" width="445">
     
     NicoConvAssでコメントを取得するには、[JKCommentGetter](https://github.com/ACUVE/JKCommentGetter)のセットアップも必要になります。
     
@@ -561,22 +601,32 @@ AddTaskの終了コードは、`0`がタスク追加成功 (エンコード完�
     
     NicoConvAssのパラメータを設定したい場合は、NicoConvAss.exeを起動して設定してください。
 
-- Windows/Linux環境 (nicojk_ass.py)
+#### アニメの別放送のコメント
 
-  同梱のnicojk_ass.py + [danmaku2ass.py](https://github.com/m13253/danmaku2ass) を使用してass字幕変換を行えます。Linuxでは変換ツールとしてnicojk_ass.pyのみを選択できます。WindowsではNicoConvAssのパスが設定されている場合はNicoConvAssを優先し、設定されていない場合はnicojk_ass.pyを使用します。
+プロファイルの「アニメの別放送のコメント」を「統合する」か「置き換える」にすると、ジャンルがアニメの録画に、同じ回を放送した別の局の実況コメントも使います。この設定はnicojk_assだけが対応しているので、WindowsでNicoConvAssを設定していても、この録画にはnicojk_assを使います(基本設定にnicojk_assのパスが必要です)。
 
-  nicojk_ass.pyの実行にはPython 3が必要です。Windowsでは`python`、Linuxでは`python3`コマンドをPATHから実行できるようにしてください。
+- 統合する: 対象の局のコメントと、別の局のコメントを混ぜます。
+- 置き換える: 別の局のコメントだけにします。
 
-  nicojk_ass.pyでは、ニコニコ実況の過去ログAPIからデータを取得し、danmaku2ass.pyでassに変換後、生成されたassをNicoConvAssにある程度寄せる処理を行っています。
-  NicoConvAssの出力と完全互換ではないほか、細かい調整を行うことはできません。
+別の局の録画が見つかれば、音声で時刻を合わせます。CMの位置が違っても合わせられます。
 
-  - 設定方法
-  
-    1. 基本設定で、nicojk_ass.pyのパスを設定
-    
-    2. プロファイルでニコニコ実況コメントを有効化
-   
-    これでOKです。
+<img src="./data/nicojk_alt_audio.png" width="800">
+
+
+録画が見つからなければ、コメントの内容で時刻を合わせます。CMの位置が違ってもある程度合いますが、やや精度が落ちます。
+
+<img src="./data/nicojk_alt_comment.png" width="800">
+
+コメントで時刻を照合する方法は、対象に十分なコメントがないと、時刻を合わせることができません。そこで、一番早い別放送の録画がなくても、ほかの別放送(BSなど)の録画が見つかれば、その録画を介していちばん早い別放送のコメントも合わせて付けます。
+
+<img src="./data/nicojk_alt_bridge.png" width="800">
+
+- 別の局の放送は、同じ回の先の放送、同時刻の放送、終わってから10分たったあとの放送です。先の放送を優先します。
+- 録画は、入力TSと同じフォルダと、その下の`succeeded`・`failed`フォルダから探します。
+- 遅れネットの地方局など、対象の局の実況が別の番組のものなら、対象の局のコメントは使いません。別の局の録画もなければコメントを付けません。
+- 時刻を合わせられなかったときは、対象の局のコメントだけを使います。
+- 結果と、見つからなかった理由はジョブログで確認できます。
+
 
 ### バッチファイル実行機能
 
@@ -1000,25 +1050,19 @@ AviSynthのクリップにはサンプルアスペクト比を保持する機能
 
 - トラック統合 [既定]
 
-  元の音声トラックごとに1本の音声トラックへまとめて、1つのファイルに出力します。
+  元の音声トラックごとに1本の音声トラックへまとめて、1つのファイルに出力します。主となる構成の区間は再エンコードせずにそのままコピーし、それ以外の構成の区間だけを再変換します。
   
-  途中でチャンネル数が変わる場合は、最も長く使われているチャンネル構成をそのトラックの構成とし、それ以外の構成の区間だけをデコード・変換してAAC-LCで再エンコードします(libavcodecのAACエンコーダを使用。ビットレートは1ch 96kbps、2ch 192kbps、5.1ch 384kbps)。主となる構成の区間は再エンコードせずにそのままコピーします。
-  
-  再生時にトラックを切り替える必要がなく、多くのプレイヤーでそのまま扱いやすいのが特徴です。一方、変換した区間はチャンネル数が変わる(5.1ch→2chへのダウンミックスや、2ch→5.1chへのアップミックス)ほか、再エンコードによるわずかな劣化があります。
+  再生時にトラックを切り替える必要がなく、多くのプレイヤーでそのまま扱いやすいのが特徴です。
 
 - トラック分離
 
-  チャンネル数などの構成ごとに別々の音声トラックとして、1つのファイルに出力します。例えば本編5.1ch・CM2chの場合、「5.1chトラック」と「2chトラック」の2本の音声トラックを持つファイルになります。
-  
-  音声の再エンコードは行わず、元の音声をそのままコピーします。各トラックで音声が存在しない区間は無音で埋めて、すべてのトラックの長さを映像に合わせます。トラックは元の音声トラックごとに、使われている時間の長い順(同じならチャンネル数の多い順)に並びます。
+  チャンネル数などの構成ごとに別々の音声トラックとして、1つのファイルに出力します。例えば本編5.1ch・CM2chの場合、「5.1chトラック」と「2chトラック」の2本の音声トラックを持つファイルになります。原則元の音声をそのままコピーし、各トラックで音声が存在しない区間は無音で埋めます。
   
   元の音声を無劣化で残せますが、再生時に目的のトラックを選択する必要があります。
 
 - ファイル分割
 
-  音声フォーマットが変わる位置でファイルを分割し、音声フォーマットごとに別のファイルとして出力します。従来のAmatsukazeと同じ動作です。同じフォーマットの区間は1つのファイルにまとめられ(「メイン以外のフォーマットは結合しない」を有効にした場合を除く)、2つ目以降のファイルには `-1`、`-2` のような番号が付加されます。
-  
-  音声は再エンコードせず、そのままコピーします。1つのファイル内で音声フォーマットが変わることはありませんが、番組が複数のファイルに分かれることになります。
+  音声フォーマットが変わる位置でファイルを分割し、音声フォーマットごとに別のファイルとして出力します。従来のAmatsukazeと同じ動作です。同じフォーマットの区間は1つのファイルにまとめられ、2つ目以降のファイルには `-1`、`-2` のような番号が付きます。
 
 ### 共通の動作
 
@@ -1031,8 +1075,6 @@ AviSynthのクリップにはサンプルアスペクト比を保持する機能
 
 - VFRな入力（ワンセグなど）には対応していません
 （VFR出力には対応しています。）
-- 「通常」出力でVCEEncを使用した場合、CMビットレート倍率は適用されません
-（x264,x262,x265は```--zone```オプションで、QSVEnc,NVEncは```--dynamic-rc```で適用します）
 - HEVCはインタレ保持に対応していないので、
 インタレ解除しないでHEVCを使おうとするとエラーになります。
 
@@ -1067,8 +1109,8 @@ GPLのライブラリを組み込んでいるので、全体にGPLが適用さ�
 | [psisiarc](https://github.com/xtne6f/psisiarc) | MIT |
 | SCRename | 配布元の個別条件に従う |
 | [SCRenamePy](https://github.com/rigaya/SCRenamePy) | 配布元の個別条件に従う |
-| [nicojk_ass.py](./scripts/nicojk_ass.py) | MIT |
-| [danmaku2ass.py](https://github.com/m13253/danmaku2ass) | GPL-3.0 |
+| [nicojk_ass](https://github.com/rigaya/nicojk_ass) | ソースはMIT、配布するexeはGPL-3.0 |
+| [danmaku2ass.py](https://github.com/m13253/danmaku2ass)(nicojk_assに同梱) | GPL-3.0 |
 | [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo) | BSD系ライセンス（複数） |
 | [zlib](https://zlib.net/) | zlib License |
 | [libaribcaption](https://github.com/xqq/libaribcaption) | MIT |
@@ -1130,7 +1172,7 @@ vcpkg integrate install
 次にzlib、libjpeg-turboを静的ライブラリとしてインストールします。
 
 ```bat
-vcpkg install zlib:x64-windows-static libjpeg-turbo:x64-windows-static
+vcpkg install zlib:x64-windows-static libjpeg-turbo[turbojpeg]:x64-windows-static
 ```
 
 libaribcaptionのビルドを自動で行います。そのため、Visual Studio Installerで「Windows 用 C++ CMake ツール」を導入し、gitにパスを通しておいてください。

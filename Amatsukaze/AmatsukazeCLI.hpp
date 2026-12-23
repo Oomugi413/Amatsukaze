@@ -20,9 +20,9 @@
 #if defined(_WIN32) || defined(_WIN64)
 #define AMATSUKAZECLI_HELP_NICOASS_LINE _T("  --nicoass <パス>     NicoConvASSへのパス\n")
 #else
-#define AMATSUKAZECLI_HELP_NICOASS_LINE _T("  --nicoass <パス>     nicojk_ass.pyへのパス（互換オプション）\n")
+#define AMATSUKAZECLI_HELP_NICOASS_LINE _T("  --nicoass <パス>     nicojk_assへのパス（互換オプション）\n")
 #endif
-#define AMATSUKAZECLI_HELP_NICOJKASS_LINE _T("  --nicojkass <パス>   nicojk_ass.pyへのパス\n")
+#define AMATSUKAZECLI_HELP_NICOJKASS_LINE _T("  --nicojkass <パス>   nicojk_assの実行ファイル(.pyならPythonで実行)へのパス\n")
 
 static void printCopyright() {
     PRINTF(
@@ -137,7 +137,8 @@ static void printHelp(const tchar* bin) {
         "  --whisper-parallel      Whisperによる字幕生成を映像エンコードと並列実行する\n"
         "  --trimavs <パス>    CMカット用Trim AVSファイルへのパス。メインファイルのCMカット出力でのみ使用される。\n"
         "  --divfile <パス>    出力分割点ファイルへのパス。メインファイルでのみ使用される。\n"
-        "  --copy-trimavs      CM解析のみ実行時にTrim・分割点情報を入力ディレクトリにコピーする\n"))
+        "  --copy-trimavs      CM解析のみ実行時にTrim・分割点情報を入力ディレクトリにコピーする\n"
+        "  --output-chapter-exe chapter_exeの解析結果を入力ディレクトリに<入力ファイル名>.chapter_exe<映像番号>.txtとして出力する\n"))
         + AMATSUKAZECLI_HELP_NICOASS_LINE
         + AMATSUKAZECLI_HELP_NICOJKASS_LINE
         + _T(
@@ -147,8 +148,21 @@ static void printHelp(const tchar* bin) {
         "                      4 : CMのみ出力\n"
         "                      8 : 前後のCMのみカット\n"
         "                      ORも可 例) 6: 本編とCMを分離\n"
-        "  --nicojklog         ニコニコ実況コメントをNicoJKログフォルダから取得\n"
-        "                      (NicoConvASSを -nicojk 1 で呼び出します)\n"
+        "  --nicojk-ref <パス> 基準録画の音声に照合して実況を付ける\n"
+        "  --nicojk-ref-sid <ID> 基準録画のサービスID\n"
+        "  --nicojk-ref-mode replace|merge 基準のみ/対象の実況と統合[merge]\n"
+        "  --nicojk-alt replace|merge 同じ回の別の局のコメントを探して使う(アニメなど。\n"
+        "                      取得元の指定があればそちらを優先)\n"
+        "  --nicojk-dump-dir <フォルダ> 実況の調査用に、対象の音声・本編の区間・\n"
+        "                      nicojk_assのレポートなどを残す\n"
+        "  --nicojk-file <パス> xml/jklのコメントを使用する\n"
+        "  --nicojk-channel <jkN> 取得先チャンネル\n"
+        "  --nicojk-start <時刻> コメント基準(UNIX秒/ISO8601/JST14桁)\n"
+        "  --nicojk-offset <秒> 正の値でコメントを遅らせる\n"
+        "  --nicojk-program-start <時刻> 録画番組開始時刻\n"
+        "  --nicojk-program-title <番組名> 録画番組名(--nicojk-altで時刻から特定できない場合に使う)\n"
+        "  --nicojklog         ニコニコ実況コメントをNicoJKログフォルダから優先的に取得\n"
+        "                      (nicojk_assには--prefer-nicojk-log、NicoConvASSには-nicojk 1を渡します)\n"
         "  --nicojkmask <数値> ニコニコ実況コメントマスク[1]\n"
         "                      1 : 1280x720不透明\n"
         "                      2 : 1280x720半透明\n"
@@ -158,6 +172,8 @@ static void printHelp(const tchar* bin) {
         "  --no-remove-tmp     一時ファイルを削除せずに残す\n"
         "                      デフォルトは60fpsタイミングで生成\n"
         "  --resume-dir <パス> 保存済み一時フォルダを再利用する\n"
+        "  --analysis-cache <パス> ロゴ解析結果を保存・再利用する\n"
+        "                      ChapterExeとJLSは通常どおり実行する\n"
         "  --timefactor <数値>  x265やNVEncで疑似VFRレートコントロールするときの時間レートファクター[0.25]\n"
         "  --pmt-cut <数値>:<数値>  PMT変更でCM認識するときの最大CM認識時間割合。全再生時間に対する割合で指定する。\n"
         "                      例えば 0.1:0.2 とすると開始10%%までにPMT変更があった場合はそのPMT変更までをCM認識する。\n"
@@ -166,6 +182,7 @@ static void printHelp(const tchar* bin) {
         "  --mode <モード>     処理モード[ts]\n"
         "                      ts : MPGE2-TSを入力する通常エンコードモード\n"
         "                      cm : エンコードまで行わず、CM解析までで終了するモード\n"
+        "                      ts_analyze : TS解析とプレビュー用素材の保存までで終了するモード\n"
         "                      drcs : マッピングのないDRCS外字画像だけ出力するモード\n"
         "                      probe_subtitles : 字幕があるか判定\n"
         "                      probe_audio : 音声フォーマットを出力\n"
@@ -253,7 +270,655 @@ static int parseIntOption(const tstring& key, const tstring& value, int base = 1
     return (int)result;
 }
 
-static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const tchar* argv[]) {
+// 1個のオプションを解釈し、値を取る場合は引数の位置も進める。
+static void parseOneOption(int argc, const tchar* argv[], int& i, Config& conf, bool& nicojk) {
+    const tstring key = argv[i];
+
+    if (key == _T("--loadv2")) {
+        return; // DLLの選択時に処理済み
+    }
+    if (key == _T("-i") || key == _T("--input")) {
+        conf.srcFilePath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--original-input-file")) {
+        conf.srcFilePathOrg = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-o") || key == _T("--output")) {
+        conf.outVideoPath =
+            pathRemoveExtension(pathNormalize(getParam(argc, argv, i++)));
+        return;
+    }
+    if (key == _T("--mode")) {
+        conf.mode = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("-a") || key == _T("--args")) {
+        conf.modeArgs = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("-w") || key == _T("--work")) {
+        conf.workDir = pathNormalize(getParam(argc, argv, i++));
+        if (conf.workDir.size() == 0) {
+            conf.workDir = _T("./");
+        }
+        return;
+    }
+    if (key == _T("-et") || key == _T("--encoder-type")) {
+        tstring arg = getParam(argc, argv, i++);
+        conf.encoder = encoderFtomString(arg);
+        if (conf.encoder == ENCODER_INVALID) {
+            THROWF(ArgumentException, "--encoder-typeの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("-e") || key == _T("--encoder")) {
+        conf.encoderPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-eo") || key == _T("--encoder-option")) {
+        conf.encoderOptions = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("-eft") || key == _T("--encoder-filter-type")) {
+        tstring arg = getParam(argc, argv, i++);
+        conf.encoderFilter = encoderFtomString(arg);
+        if (conf.encoderFilter == ENCODER_INVALID) {
+            THROWF(ArgumentException, "--encoder-filter-typeの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("-ef") || key == _T("--encoder-filter")) {
+        conf.encoderFilterPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-efo") || key == _T("--encoder-filter-option")) {
+        conf.encoderFilterOptions = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("-efd") || key == _T("--encoder-filter-deint")) {
+        conf.encoderFilterDeinterlace = true;
+        return;
+    }
+    if (key == _T("--muxer-add-encoder-cmd")) {
+        conf.muxerAddEncoderCmd = true;
+        return;
+    }
+    if (key == _T("--sar-in-container-only")) {
+        conf.sarInContainerOnly = true;
+        return;
+    }
+    if (key == _T("--enc-parallel")) {
+        const auto arg = getParam(argc, argv, i++);
+        int parallel = parseIntOption(key, arg);
+        if (parallel < 1) {
+            THROWF(ArgumentException, "--enc-parallelには1以上の値を指定してください");
+        }
+        conf.encoderParallel = parallel;
+        return;
+    }
+    if (key == _T("--min-output-duration")) {
+        conf.minOutputDuration = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--sar")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%d:%d"), &conf.userSAR.first, &conf.userSAR.second);
+        if (ret < 2) {
+            THROWF(ArgumentException, "--sarの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("-aet") || key == _T("--audio-encoder-type")) {
+        tstring arg = getParam(argc, argv, i++);
+        conf.audioEncoder = audioEncoderFtomString(arg);
+        if (conf.audioEncoder == AUDIO_ENCODER_INVALID) {
+            THROWF(ArgumentException, "--audio-encoder-typeの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("--ignore-video-display-changes")) {
+        conf.ignoreVideoDisplayChanges = true;
+        return;
+    }
+    if (key == _T("--audio-format-change")) {
+        const tstring arg = getParam(argc, argv, i++);
+        if (arg == _T("split")) {
+            conf.audioFormatChangeMode = AFC_SPLIT;
+        } else if (arg == _T("merge")) {
+            conf.audioFormatChangeMode = AFC_MERGE;
+        } else if (arg == _T("separate")) {
+            conf.audioFormatChangeMode = AFC_SEPARATE;
+        } else {
+            THROW(ArgumentException, "--audio-format-changeにはsplit、merge、separateを指定してください");
+        }
+        return;
+    }
+    if (key == _T("-ae") || key == _T("--audio-encoder")) {
+        conf.audioEncoderPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-aeo") || key == _T("--audio-encoder-option")) {
+        conf.audioEncoderOptions = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("-ab") || key == _T("--audio-bitrate")) {
+        conf.audioBitrateInKbps = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-b") || key == _T("--bitrate")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%lf:%lf:%lf:%lf"),
+            &conf.bitrate.a, &conf.bitrate.b, &conf.bitrate.h264, &conf.bitrate.h265);
+        if (ret < 3) {
+            THROWF(ArgumentException, "--bitrateの指定が間違っています");
+        }
+        if (ret <= 3) {
+            conf.bitrate.h265 = 2;
+        }
+        conf.autoBitrate = true;
+        return;
+    }
+    if (key == _T("-bcm") || key == _T("--bitrate-cm")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%lf"), &conf.bitrateCM);
+        if (ret == 0) {
+            THROWF(ArgumentException, "--bitrate-cmの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("--cm-quality-offset")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%lf"), &conf.cmQualityOffset);
+        if (ret == 0) {
+            THROWF(ArgumentException, "--cm-quality-offsetの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("--cm-cut-offset")) {
+        conf.cmCutOffsetFrames = parseIntOption(key, getParam(argc, argv, i++));
+        if (conf.cmCutOffsetFrames <= 0) {
+            THROWF(ArgumentException, "--cm-cut-offsetには正のフレーム数を指定してください");
+        }
+        return;
+    }
+    if (key == _T("--2pass")) {
+        conf.twoPass = true;
+        return;
+    }
+    if (key == _T("--splitsub")) {
+        conf.splitSub = true;
+        return;
+    }
+    if (key == _T("-fmt") || key == _T("--format")) {
+        const auto arg = getParam(argc, argv, i++);
+        if (arg == _T("mp4")) {
+            conf.format = FORMAT_MP4;
+        } else if (arg == _T("mkv")) {
+            conf.format = FORMAT_MKV;
+        } else if (arg == _T("m2ts")) {
+            conf.format = FORMAT_M2TS;
+        } else if (arg == _T("ts")) {
+            conf.format = FORMAT_TS;
+        } else if (arg == _T("tsreplace")) {
+            conf.format = FORMAT_TSREPLACE;
+        } else {
+            THROWF(ArgumentException, "--formatの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("--tsreplace-remove-typed")) {
+        conf.tsreplaceRemoveTypeD = true;
+        return;
+    }
+    if (key == _T("--tsreplace-startup-preroll")) {
+        conf.tsreplaceStartupPreroll = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--mux-ts-temp")) {
+        conf.muxTsTemp = true;
+        return;
+    }
+    if (key == _T("--use-mkv-when-sub-exists")) {
+        conf.useMKVWhenSubExist = true;
+        return;
+    }
+    if (key == _T("--mpeg2-partial")) {
+        conf.mpeg2Partial = true;
+        return;
+    }
+    if (key == _T("--chapter")) {
+        conf.chapter = true;
+        return;
+    }
+    if (key == _T("--output-chapter")) {
+        conf.outputChapter = true;
+        return;
+    }
+    if (key == _T("--subtitles")) {
+        conf.subtitles = true;
+        return;
+    }
+    if (key == _T("--no-pgs-sub")) {
+        conf.pgsSub = false;
+        return;
+    }
+    if (key == _T("--pgs-font")) {
+        conf.pgsFontFamily = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("--nicojk")) {
+        nicojk = true;
+        return;
+    }
+    if (key == _T("-m") || key == _T("--muxer")) {
+        conf.muxerPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-t") || key == _T("--timelineeditor")) {
+        conf.timelineditorPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--mp4box")) {
+        conf.mp4boxPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--mkvmerge")) {
+        conf.mkvmergePath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-j") || key == _T("--json")) {
+        conf.outInfoJsonPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-f") || key == _T("--filter")) {
+        conf.filterScriptPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-pf") || key == _T("--postfilter")) {
+        conf.postFilterScriptPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("-s") || key == _T("--serviceid") || key == _T("--serivceid")) { // --serivceid は旧来の綴り誤りで互換のために残す
+        tstring sidstr = getParam(argc, argv, i++);
+        if (sidstr.size() > 2 && (sidstr.substr(0, 2) == _T("0x") || sidstr.substr(0, 2) == _T("0X"))) {
+            // 16進
+            conf.serviceId = parseIntOption(key, sidstr.substr(2), 16);
+        } else {
+            // 10進
+            conf.serviceId = parseIntOption(key, sidstr);
+        }
+        return;
+    }
+    if (key == _T("--mpeg2decoder")) {
+        tstring arg = getParam(argc, argv, i++);
+        conf.decoderSetting.mpeg2 = decoderFromString(arg);
+        if (conf.decoderSetting.mpeg2 == DECODER_INVALID) {
+            THROWF(ArgumentException, "--mpeg2decoderの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("--h264decoder")) {
+        tstring arg = getParam(argc, argv, i++);
+        conf.decoderSetting.h264 = decoderFromString(arg);
+        if (conf.decoderSetting.h264 == DECODER_INVALID) {
+            THROWF(ArgumentException, "--h264decoderの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("--hevcdecoder")) {
+        tstring arg = getParam(argc, argv, i++);
+        conf.decoderSetting.hevc = decoderFromString(arg);
+        if (conf.decoderSetting.hevc == DECODER_INVALID) {
+            THROWF(ArgumentException, "--hevcdecoderの指定が間違っています: %" PRITSTR "", arg);
+        }
+        return;
+    }
+    if (key == _T("-eb") || key == _T("--encode-buffer")) {
+        conf.numEncodeBufferFrames = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--ignore-no-logo")) {
+        conf.ignoreNoLogo = true;
+        return;
+    }
+    if (key == _T("--ignore-no-drcsmap")) {
+        conf.ignoreNoDrcsMap = true;
+        return;
+    }
+    if (key == _T("--ignore-nicojk-error")) {
+        conf.ignoreNicoJKError = true;
+        return;
+    }
+    if (key == _T("--no-logo-in-cm")) {
+        conf.noLogoInCM = true;
+        return;
+    }
+    if (key == _T("--loose-logo-detection")) {
+        conf.looseLogoDetection = true;
+        return;
+    }
+    if (key == _T("--max-fade-length")) {
+        conf.maxFadeLength = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--no-delogo")) {
+        conf.noDelogo = true;
+        return;
+    }
+    if (key == _T("--parallel-logo-analysis")) {
+        const auto arg = getParam(argc, argv, i++);
+        conf.parallelLogoAnalysis = true;
+        conf.numParallelLogoAnalysis = (arg == _T("auto")) ? 0 : parseIntOption(key, arg);
+        return;
+    }
+    if (key == _T("--direct-logo-analysis")) {
+        conf.directLogoAnalysis = parseIntOption(key, getParam(argc, argv, i++)) != 0;
+        return;
+    }
+    if (key == _T("--auto-logo-detect")) {
+        conf.autoLogoDetect = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-search-frames")) {
+        conf.autoLogoDetectSearchFrames = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-div-x")) {
+        conf.autoLogoDetectDivX = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-div-y")) {
+        conf.autoLogoDetectDivY = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-block-size")) {
+        conf.autoLogoDetectBlockSize = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-threshold")) {
+        conf.autoLogoDetectThreshold = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-margin-x")) {
+        conf.autoLogoDetectMarginX = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--auto-logo-detect-margin-y")) {
+        conf.autoLogoDetectMarginY = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--timefactor")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%lf"), &conf.x265TimeFactor);
+        if (ret == 0) {
+            THROWF(ArgumentException, "--timefactorの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("--logo")) {
+        conf.logoPath.push_back(pathNormalize(getParam(argc, argv, i++)));
+        return;
+    }
+    if (key == _T("--erase-logo")) {
+        conf.eraseLogoPath.push_back(pathNormalize(getParam(argc, argv, i++)));
+        return;
+    }
+    if (key == _T("--drcs")) {
+        auto path = pathNormalize(getParam(argc, argv, i++));
+        conf.drcsMapPath = path;
+        conf.drcsOutPath = pathGetDirectory(path);
+        if (conf.drcsOutPath.size() == 0) {
+            conf.drcsOutPath = _T(".");
+        }
+        return;
+    }
+    if (key == _T("--chapter-exe")) {
+        conf.chapterExePath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--chapter-exe-options")) {
+        conf.chapterExeOptions = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("--jls")) {
+        conf.joinLogoScpPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--jls-cmd")) {
+        conf.joinLogoScpCmdPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--jls-option")) {
+        conf.joinLogoScpOptions = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("--tsreadex")) {
+        conf.tsreadexPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--b24tovtt")) {
+        conf.b24tovttPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--psisiarc")) {
+        conf.psisiarcPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--trimavs")) {
+        conf.trimavsPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--divfile")) {
+        conf.divFilePath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--resume-dir")) {
+        conf.resumeDir = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--analysis-cache")) {
+        conf.analysisCachePath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--copy-trimavs")) {
+        conf.copyTrimAVS = true;
+        return;
+    }
+    if (key == _T("--output-chapter-exe")) {
+        conf.outputChapterExe = true;
+        return;
+    }
+    if (key == _T("--nicoass")) {
+#if defined(_WIN32) || defined(_WIN64)
+        conf.nicoConvAssPath = pathNormalize(getParam(argc, argv, i++));
+        conf.nicoConvAssSpecified = true;
+#else
+        // Linux では旧オプションも nicojk_ass の指定として扱う
+        conf.nicoJKAssPath = pathNormalize(getParam(argc, argv, i++));
+#endif
+        return;
+    }
+    if (key == _T("--nicojk-ref")) {
+        conf.nicoJKSource.ref = pathNormalize(getParam(argc, argv, i++));
+        if (conf.nicoJKSource.ref.empty()) THROW(ArgumentException, "基準録画が空です");
+        conf.nicoJKSource.specified = true;
+        return;
+    }
+    if (key == _T("--nicojk-ref-sid")) {
+        const int sid = parseIntOption(key, getParam(argc, argv, i++));
+        if (sid <= 0 || sid > 65535) THROW(ArgumentException, "基準のサービスIDが不正です");
+        conf.nicoJKSource.refSid = sid;
+        return;
+    }
+    if (key == _T("--nicojk-ref-mode")) {
+        conf.nicoJKSource.refMode = ParseNicoJKRefMode(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--nicojk-alt")) {
+        conf.nicoJKSource.alt = ParseNicoJKRefMode(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--nicojk-dump-dir")) {
+        conf.nicoJKSource.dumpDir = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--nicojk-file")) {
+        conf.nicoJKSource.file = pathNormalize(getParam(argc, argv, i++));
+        if (conf.nicoJKSource.file.empty()) THROW(ArgumentException, "実況ファイルが空です");
+        conf.nicoJKSource.specified = conf.nicoJKSource.strictFile = true;
+        return;
+    }
+    if (key == _T("--nicojk-channel")) {
+        conf.nicoJKSource.channel = ParseNicoJKChannel(getParam(argc, argv, i++));
+        conf.nicoJKSource.specified = true;
+        return;
+    }
+    if (key == _T("--nicojk-start")) {
+        conf.nicoJKSource.start = ParseNicoJKTime(getParam(argc, argv, i++));
+        conf.nicoJKSource.specified = true;
+        return;
+    }
+    if (key == _T("--nicojk-offset")) {
+        conf.nicoJKSource.offset = ParseNicoJKOffset(getParam(argc, argv, i++));
+        conf.nicoJKSource.specified = true;
+        return;
+    }
+    if (key == _T("--nicojk-program-title")) {
+        conf.nicoJKSource.programTitle = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("--nicojk-program-start")) {
+        conf.nicoJKSource.programStart = ParseNicoJKTime(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--nicojkass")) {
+        conf.nicoJKAssPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--webvtt")) {
+        conf.webvtt = true;
+        return;
+    }
+    if (key == _T("--sub-mode")) {
+        const auto arg = getParam(argc, argv, i++);
+        if (arg == _T("arib")) conf.subtitleMode = SUBMODE_ARIB;
+        else if (arg == _T("whisper-fallback")) conf.subtitleMode = SUBMODE_WHISPER_FALLBACK;
+        else if (arg == _T("whisper-always")) conf.subtitleMode = SUBMODE_WHISPER_ALWAYS;
+        else THROWF(ArgumentException, "--sub-modeの指定が間違っています");
+        return;
+    }
+    if (key == _T("--whisper")) {
+        conf.whisperPath = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--whisper-model")) {
+        conf.whisperModel = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("--whisper-option")) {
+        conf.whisperOption = getParam(argc, argv, i++);
+        return;
+    }
+    if (key == _T("--whisper-parallel")) {
+        conf.whisperParallel = true;
+        return;
+    }
+    if (key == _T("--nicojklog")) {
+        conf.useNicoJKLog = true;
+        return;
+    }
+    if (key == _T("-om") || key == _T("--cmoutmask")) {
+        conf.cmoutmask = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--nicojkmask")) {
+        conf.nicojkmask = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--dump")) {
+        conf.dumpStreamInfo = true;
+        return;
+    }
+    if (key == _T("--systemavsplugin")) {
+        conf.systemAvsPlugin = true;
+        return;
+    }
+    if (key == _T("--no-remove-tmp")) {
+        conf.noRemoveTmp = true;
+        return;
+    }
+    if (key == _T("--dump-filter")) {
+        conf.dumpFilter = true;
+        return;
+    }
+    if (key == _T("--resource-manager")) {
+        const auto arg = getParam(argc, argv, i++);
+#if defined(_WIN32) || defined(_WIN64)
+        size_t inPipe, outPipe;
+        int ret = sscanfT(arg.c_str(), _T("%zu:%zu"), &inPipe, &outPipe);
+#else
+        int inPipe, outPipe;
+        int ret = sscanfT(arg.c_str(), _T("%d:%d"), &inPipe, &outPipe);
+#endif
+        if (ret < 2) {
+            THROWF(ArgumentException, "--resource-managerの指定が間違っています");
+        }
+        conf.inPipe = (pipe_handle_t)inPipe;
+        conf.outPipe = (pipe_handle_t)outPipe;
+        return;
+    }
+    if (key == _T("--affinity")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%d:%lld"), &conf.affinityGroup, &conf.affinityMask);
+        if (ret < 2) {
+            THROWF(ArgumentException, "--affinityの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("--max-frames")) {
+        conf.maxframes = parseIntOption(key, getParam(argc, argv, i++));
+        return;
+    }
+    if (key == _T("--pmt-cut")) {
+        const auto arg = getParam(argc, argv, i++);
+        int ret = sscanfT(arg.c_str(), _T("%lf:%lf"),
+            &conf.pmtCutSideRate[0], &conf.pmtCutSideRate[1]);
+        if (ret < 2) {
+            THROWF(ArgumentException, "--pmt-cutの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("--print-prefix")) {
+        const auto arg = getParam(argc, argv, i++);
+        if (arg == _T("default")) {
+            conf.printPrefix = AMT_PREFIX_DEFAULT;
+        } else if (arg == _T("time")) {
+            conf.printPrefix = AMT_PREFIX_TIME;
+        } else {
+            THROWF(ArgumentException, "--print-prefixの指定が間違っています");
+        }
+        return;
+    }
+    if (key == _T("--exclusive-bat-exec")) {
+        conf.exclusiveBatExec = true;
+        return;
+    }
+    if (key == _T("--pre-enc-bat")) {
+        conf.preEncBatchFile = pathNormalize(getParam(argc, argv, i++));
+        return;
+    }
+    if (key.empty()) {
+        return;
+    }
+    THROWF(FormatException, "不明なオプション: %s", key.c_str());
+}
+
+using ResolveCliExecutable = tstring (*)(const tstring&);
+
+static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const tchar* argv[],
+    ResolveCliExecutable resolveExecutable = SearchExe) {
 #if defined(_WIN32) || defined(_WIN64)
     tstring exeAppendix = _T(".exe");
 #else
@@ -284,8 +949,9 @@ static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const
     conf.nicoJKAssPath = _T("");
 #else
     conf.nicoConvAssPath = _T("");
-    // Linux: Python スクリプト nicojk_ass.py を使用
-    conf.nicoJKAssPath = _T("nicojk_ass.py");
+    // Linux: 同梱の実行ファイル nicojk_ass を使用
+    // カレントディレクトリの同名フォルダと取り違えないよう、実行モジュールのフォルダを明示する
+    conf.nicoJKAssPath = moduleDir + _T("/nicojk_ass") + exeAppendix;
 #endif
     conf.muxerPath = _T("muxer") + exeAppendix;
     conf.nicoConvChSidPath = _T("ch_sid.txt");
@@ -336,381 +1002,29 @@ static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const
     conf.whisperOption = _T("");
     conf.whisperParallel = false;
     conf.copyTrimAVS = false;
+    conf.outputChapterExe = false;
     conf.noLogoInCM = false;
 
     for (int i = 1; i < argc; i++) {
-        tstring key = argv[i];
-        if (key == _T("--loadv2")) {
-            ; // skip
-        } else if (key == _T("-i") || key == _T("--input")) {
-            conf.srcFilePath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--original-input-file")) {
-            conf.srcFilePathOrg = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-o") || key == _T("--output")) {
-            conf.outVideoPath =
-                pathRemoveExtension(pathNormalize(getParam(argc, argv, i++)));
-        } else if (key == _T("--mode")) {
-            conf.mode = getParam(argc, argv, i++);
-        } else if (key == _T("-a") || key == _T("--args")) {
-            conf.modeArgs = getParam(argc, argv, i++);
-        } else if (key == _T("-w") || key == _T("--work")) {
-            conf.workDir = pathNormalize(getParam(argc, argv, i++));
-            if (conf.workDir.size() == 0) {
-                conf.workDir = _T("./");
-            }
-        } else if (key == _T("-et") || key == _T("--encoder-type")) {
-            tstring arg = getParam(argc, argv, i++);
-            conf.encoder = encoderFtomString(arg);
-            if (conf.encoder == ENCODER_INVALID) {
-                THROWF(ArgumentException, "--encoder-typeの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("-e") || key == _T("--encoder")) {
-            conf.encoderPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-eo") || key == _T("--encoder-option")) {
-            conf.encoderOptions = getParam(argc, argv, i++);
-        } else if (key == _T("-eft") || key == _T("--encoder-filter-type")) {
-            tstring arg = getParam(argc, argv, i++);
-            conf.encoderFilter = encoderFtomString(arg);
-            if (conf.encoderFilter == ENCODER_INVALID) {
-                THROWF(ArgumentException, "--encoder-filter-typeの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("-ef") || key == _T("--encoder-filter")) {
-            conf.encoderFilterPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-efo") || key == _T("--encoder-filter-option")) {
-            conf.encoderFilterOptions = getParam(argc, argv, i++);
-        } else if (key == _T("-efd") || key == _T("--encoder-filter-deint")) {
-            conf.encoderFilterDeinterlace = true;
-        } else if (key == _T("--muxer-add-encoder-cmd")) {
-            conf.muxerAddEncoderCmd = true;
-        } else if (key == _T("--sar-in-container-only")) {
-            conf.sarInContainerOnly = true;
-        } else if (key == _T("--enc-parallel")) {
-            const auto arg = getParam(argc, argv, i++);
-            int parallel = parseIntOption(key, arg);
-            if (parallel < 1) {
-                THROWF(ArgumentException, "--enc-parallelには1以上の値を指定してください");
-            }
-            conf.encoderParallel = parallel;
-        } else if (key == _T("--min-output-duration")) {
-            conf.minOutputDuration = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--sar")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%d:%d"), &conf.userSAR.first, &conf.userSAR.second);
-            if (ret < 2) {
-                THROWF(ArgumentException, "--sarの指定が間違っています");
-            }
-        } else if (key == _T("-aet") || key == _T("--audio-encoder-type")) {
-            tstring arg = getParam(argc, argv, i++);
-            conf.audioEncoder = audioEncoderFtomString(arg);
-            if (conf.audioEncoder == AUDIO_ENCODER_INVALID) {
-                THROWF(ArgumentException, "--audio-encoder-typeの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("--ignore-video-display-changes")) {
-            conf.ignoreVideoDisplayChanges = true;
-        } else if (key == _T("--audio-format-change")) {
-            const tstring arg = getParam(argc, argv, i++);
-            if (arg == _T("split")) {
-                conf.audioFormatChangeMode = AFC_SPLIT;
-            } else if (arg == _T("merge")) {
-                conf.audioFormatChangeMode = AFC_MERGE;
-            } else if (arg == _T("separate")) {
-                conf.audioFormatChangeMode = AFC_SEPARATE;
-            } else {
-                THROW(ArgumentException, "--audio-format-changeにはsplit、merge、separateを指定してください");
-            }
-        } else if (key == _T("-ae") || key == _T("--audio-encoder")) {
-            conf.audioEncoderPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-aeo") || key == _T("--audio-encoder-option")) {
-            conf.audioEncoderOptions = getParam(argc, argv, i++);
-        } else if (key == _T("-ab") || key == _T("--audio-bitrate")) {
-            conf.audioBitrateInKbps = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("-b") || key == _T("--bitrate")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%lf:%lf:%lf:%lf"),
-                &conf.bitrate.a, &conf.bitrate.b, &conf.bitrate.h264, &conf.bitrate.h265);
-            if (ret < 3) {
-                THROWF(ArgumentException, "--bitrateの指定が間違っています");
-            }
-            if (ret <= 3) {
-                conf.bitrate.h265 = 2;
-            }
-            conf.autoBitrate = true;
-        } else if (key == _T("-bcm") || key == _T("--bitrate-cm")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%lf"), &conf.bitrateCM);
-            if (ret == 0) {
-                THROWF(ArgumentException, "--bitrate-cmの指定が間違っています");
-            }
-        } else if (key == _T("--cm-quality-offset")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%lf"), &conf.cmQualityOffset);
-            if (ret == 0) {
-                THROWF(ArgumentException, "--cm-quality-offsetの指定が間違っています");
-            }
-        } else if (key == _T("--cm-cut-offset")) {
-            conf.cmCutOffsetFrames = parseIntOption(key, getParam(argc, argv, i++));
-            if (conf.cmCutOffsetFrames <= 0) {
-                THROWF(ArgumentException, "--cm-cut-offsetには正のフレーム数を指定してください");
-            }
-        } else if (key == _T("--2pass")) {
-            conf.twoPass = true;
-        } else if (key == _T("--splitsub")) {
-            conf.splitSub = true;
-        } else if (key == _T("-fmt") || key == _T("--format")) {
-            const auto arg = getParam(argc, argv, i++);
-            if (arg == _T("mp4")) {
-                conf.format = FORMAT_MP4;
-            } else if (arg == _T("mkv")) {
-                conf.format = FORMAT_MKV;
-            } else if (arg == _T("m2ts")) {
-                conf.format = FORMAT_M2TS;
-            } else if (arg == _T("ts")) {
-                conf.format = FORMAT_TS;
-            } else if (arg == _T("tsreplace")) {
-                conf.format = FORMAT_TSREPLACE;
-            } else {
-                THROWF(ArgumentException, "--formatの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("--tsreplace-remove-typed")) {
-            conf.tsreplaceRemoveTypeD = true;
-        } else if (key == _T("--tsreplace-startup-preroll")) {
-            conf.tsreplaceStartupPreroll = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--mux-ts-temp")) {
-            conf.muxTsTemp = true;
-        } else if (key == _T("--use-mkv-when-sub-exists")) {
-            conf.useMKVWhenSubExist = true;
-        } else if (key == _T("--mpeg2-partial")) {
-            conf.mpeg2Partial = true;
-        } else if (key == _T("--chapter")) {
-            conf.chapter = true;
-        } else if (key == _T("--output-chapter")) {
-            conf.outputChapter = true;
-        } else if (key == _T("--subtitles")) {
-            conf.subtitles = true;
-        } else if (key == _T("--no-pgs-sub")) {
-            conf.pgsSub = false;
-        } else if (key == _T("--pgs-font")) {
-            conf.pgsFontFamily = getParam(argc, argv, i++);
-        } else if (key == _T("--nicojk")) {
-            nicojk = true;
-        } else if (key == _T("-m") || key == _T("--muxer")) {
-            conf.muxerPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-t") || key == _T("--timelineeditor")) {
-            conf.timelineditorPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--mp4box")) {
-            conf.mp4boxPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--mkvmerge")) {
-            conf.mkvmergePath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-j") || key == _T("--json")) {
-            conf.outInfoJsonPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-f") || key == _T("--filter")) {
-            conf.filterScriptPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-pf") || key == _T("--postfilter")) {
-            conf.postFilterScriptPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("-s") || key == _T("--serviceid") || key == _T("--serivceid")) { // --serivceid は旧来の綴り誤りで互換のために残す
-            tstring sidstr = getParam(argc, argv, i++);
-            if (sidstr.size() > 2 && (sidstr.substr(0, 2) == _T("0x") || sidstr.substr(0, 2) == _T("0X"))) {
-                // 16進
-                conf.serviceId = parseIntOption(key, sidstr.substr(2), 16);
-            } else {
-                // 10進
-                conf.serviceId = parseIntOption(key, sidstr);
-            }
-        } else if (key == _T("--mpeg2decoder")) {
-            tstring arg = getParam(argc, argv, i++);
-            conf.decoderSetting.mpeg2 = decoderFromString(arg);
-            if (conf.decoderSetting.mpeg2 == DECODER_INVALID) {
-                THROWF(ArgumentException, "--mpeg2decoderの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("--h264decoder")) {
-            tstring arg = getParam(argc, argv, i++);
-            conf.decoderSetting.h264 = decoderFromString(arg);
-            if (conf.decoderSetting.h264 == DECODER_INVALID) {
-                THROWF(ArgumentException, "--h264decoderの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("--hevcdecoder")) {
-            tstring arg = getParam(argc, argv, i++);
-            conf.decoderSetting.hevc = decoderFromString(arg);
-            if (conf.decoderSetting.hevc == DECODER_INVALID) {
-                THROWF(ArgumentException, "--hevcdecoderの指定が間違っています: %" PRITSTR "", arg);
-            }
-        } else if (key == _T("-eb") || key == _T("--encode-buffer")) {
-            conf.numEncodeBufferFrames = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--ignore-no-logo")) {
-            conf.ignoreNoLogo = true;
-        } else if (key == _T("--ignore-no-drcsmap")) {
-            conf.ignoreNoDrcsMap = true;
-        } else if (key == _T("--ignore-nicojk-error")) {
-            conf.ignoreNicoJKError = true;
-        } else if (key == _T("--no-logo-in-cm")) {
-            conf.noLogoInCM = true;
-        } else if (key == _T("--loose-logo-detection")) {
-            conf.looseLogoDetection = true;
-        } else if (key == _T("--max-fade-length")) {
-            conf.maxFadeLength = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--no-delogo")) {
-            conf.noDelogo = true;
-        } else if (key == _T("--parallel-logo-analysis")) {
-            const auto arg = getParam(argc, argv, i++);
-            conf.parallelLogoAnalysis = true;
-            conf.numParallelLogoAnalysis = (arg == _T("auto")) ? 0 : parseIntOption(key, arg);
-        } else if (key == _T("--direct-logo-analysis")) {
-            conf.directLogoAnalysis = parseIntOption(key, getParam(argc, argv, i++)) != 0;
-        } else if (key == _T("--auto-logo-detect")) {
-            conf.autoLogoDetect = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-search-frames")) {
-            conf.autoLogoDetectSearchFrames = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-div-x")) {
-            conf.autoLogoDetectDivX = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-div-y")) {
-            conf.autoLogoDetectDivY = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-block-size")) {
-            conf.autoLogoDetectBlockSize = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-threshold")) {
-            conf.autoLogoDetectThreshold = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-margin-x")) {
-            conf.autoLogoDetectMarginX = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--auto-logo-detect-margin-y")) {
-            conf.autoLogoDetectMarginY = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--timefactor")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%lf"), &conf.x265TimeFactor);
-            if (ret == 0) {
-                THROWF(ArgumentException, "--timefactorの指定が間違っています");
-            }
-        } else if (key == _T("--logo")) {
-            conf.logoPath.push_back(pathNormalize(getParam(argc, argv, i++)));
-        } else if (key == _T("--erase-logo")) {
-            conf.eraseLogoPath.push_back(pathNormalize(getParam(argc, argv, i++)));
-        } else if (key == _T("--drcs")) {
-            auto path = pathNormalize(getParam(argc, argv, i++));
-            conf.drcsMapPath = path;
-            conf.drcsOutPath = pathGetDirectory(path);
-            if (conf.drcsOutPath.size() == 0) {
-                conf.drcsOutPath = _T(".");
-            }
-        } else if (key == _T("--chapter-exe")) {
-            conf.chapterExePath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--chapter-exe-options")) {
-            conf.chapterExeOptions = getParam(argc, argv, i++);
-        } else if (key == _T("--jls")) {
-            conf.joinLogoScpPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--jls-cmd")) {
-            conf.joinLogoScpCmdPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--jls-option")) {
-            conf.joinLogoScpOptions = getParam(argc, argv, i++);
-        } else if (key == _T("--tsreadex")) {
-            conf.tsreadexPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--b24tovtt")) {
-            conf.b24tovttPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--psisiarc")) {
-            conf.psisiarcPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--trimavs")) {
-            conf.trimavsPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--divfile")) {
-            conf.divFilePath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--resume-dir")) {
-            conf.resumeDir = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--copy-trimavs")) {
-            conf.copyTrimAVS = true;
-        } else if (key == _T("--nicoass")) {
-#if defined(_WIN32) || defined(_WIN64)
-            conf.nicoConvAssPath = pathNormalize(getParam(argc, argv, i++));
-#else
-            // Linux では旧オプションも Python スクリプト指定として扱う
-            conf.nicoJKAssPath = pathNormalize(getParam(argc, argv, i++));
-#endif
-        } else if (key == _T("--nicojkass")) {
-            conf.nicoJKAssPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--webvtt")) {
-            conf.webvtt = true;
-        } else if (key == _T("--sub-mode")) {
-            const auto arg = getParam(argc, argv, i++);
-            if (arg == _T("arib")) conf.subtitleMode = SUBMODE_ARIB;
-            else if (arg == _T("whisper-fallback")) conf.subtitleMode = SUBMODE_WHISPER_FALLBACK;
-            else if (arg == _T("whisper-always")) conf.subtitleMode = SUBMODE_WHISPER_ALWAYS;
-            else THROWF(ArgumentException, "--sub-modeの指定が間違っています");
-        } else if (key == _T("--whisper")) {
-            conf.whisperPath = pathNormalize(getParam(argc, argv, i++));
-        } else if (key == _T("--whisper-model")) {
-            conf.whisperModel = getParam(argc, argv, i++);
-        } else if (key == _T("--whisper-option")) {
-            conf.whisperOption = getParam(argc, argv, i++);
-        } else if (key == _T("--whisper-parallel")) {
-            conf.whisperParallel = true;
-        } else if (key == _T("--nicojklog")) {
-            conf.useNicoJKLog = true;
-        } else if (key == _T("-om") || key == _T("--cmoutmask")) {
-            conf.cmoutmask = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--nicojkmask")) {
-            conf.nicojkmask = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--dump")) {
-            conf.dumpStreamInfo = true;
-        } else if (key == _T("--systemavsplugin")) {
-            conf.systemAvsPlugin = true;
-        } else if (key == _T("--no-remove-tmp")) {
-            conf.noRemoveTmp = true;
-        } else if (key == _T("--dump-filter")) {
-            conf.dumpFilter = true;
-        } else if (key == _T("--resource-manager")) {
-            const auto arg = getParam(argc, argv, i++);
-#if defined(_WIN32) || defined(_WIN64)
-            size_t inPipe, outPipe;
-            int ret = sscanfT(arg.c_str(), _T("%zu:%zu"), &inPipe, &outPipe);
-#else
-            int inPipe, outPipe;
-            int ret = sscanfT(arg.c_str(), _T("%d:%d"), &inPipe, &outPipe);
-#endif
-            if (ret < 2) {
-                THROWF(ArgumentException, "--resource-managerの指定が間違っています");
-            }
-            conf.inPipe = (pipe_handle_t)inPipe;
-            conf.outPipe = (pipe_handle_t)outPipe;
-        } else if (key == _T("--affinity")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%d:%lld"), &conf.affinityGroup, &conf.affinityMask);
-            if (ret < 2) {
-                THROWF(ArgumentException, "--affinityの指定が間違っています");
-            }
-        } else if (key == _T("--max-frames")) {
-            conf.maxframes = parseIntOption(key, getParam(argc, argv, i++));
-        } else if (key == _T("--pmt-cut")) {
-            const auto arg = getParam(argc, argv, i++);
-            int ret = sscanfT(arg.c_str(), _T("%lf:%lf"),
-                &conf.pmtCutSideRate[0], &conf.pmtCutSideRate[1]);
-            if (ret < 2) {
-                THROWF(ArgumentException, "--pmt-cutの指定が間違っています");
-            }
-        } else if (key == _T("--print-prefix")) {
-            const auto arg = getParam(argc, argv, i++);
-            if (arg == _T("default")) {
-                conf.printPrefix = AMT_PREFIX_DEFAULT;
-            } else if (arg == _T("time")) {
-                conf.printPrefix = AMT_PREFIX_TIME;
-            } else {
-                THROWF(ArgumentException, "--print-prefixの指定が間違っています");
-            }
-        } else if (key == _T("--exclusive-bat-exec")) {
-            conf.exclusiveBatExec = true;
-        } else if (key == _T("--pre-enc-bat")) {
-            conf.preEncBatchFile = pathNormalize(getParam(argc, argv, i++));
-        } else if (key.size() == 0) {
-            continue;
-        } else {
-            THROWF(FormatException, "不明なオプション: %s", key.c_str());
-        }
+        parseOneOption(argc, argv, i, conf, nicojk);
     }
 
+    const bool tsAnalyzeOnly = conf.mode == TS_ANALYZE_MODE;
+    if (tsAnalyzeOnly) {
+        conf.noRemoveTmp = true;
+    }
+
+    ValidateNicoJKReference(conf.nicoJKSource);
     if (!nicojk) {
         conf.nicojkmask = 0;
     }
 
-    if (conf.encoder == ENCODER_X262
+    if (!tsAnalyzeOnly && conf.encoder == ENCODER_X262
         && conf.format != FORMAT_MKV && conf.format != FORMAT_TSREPLACE) {
         THROW(ArgumentException, "x262はMKVまたはTS (replace)出力でのみ使用できます");
     }
 
-    if (conf.mpeg2Partial) {
+    if (!tsAnalyzeOnly && conf.mpeg2Partial) {
         if (conf.encoder != ENCODER_X262 || conf.format != FORMAT_TSREPLACE) {
             THROW(ArgumentException, "--mpeg2-partialにはx262とTS (replace)出力が必要です");
         }
@@ -764,20 +1078,20 @@ static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const
         }
     }
 
-    if (conf.mode == _T("drcs") || conf.mode == _T("cm") || starts_with(conf.mode, _T("probe_"))) {
+    if (tsAnalyzeOnly || conf.mode == _T("drcs") || conf.mode == _T("cm") || starts_with(conf.mode, _T("probe_"))) {
         if (conf.srcFilePath.size() == 0) {
             THROWF(ArgumentException, "入力ファイルを指定してください");
         }
     }
 
-    if (conf.chapter && !conf.ignoreNoLogo && (!conf.noLogoInCM || !conf.noDelogo)) {
+    if (!tsAnalyzeOnly && conf.chapter && !conf.ignoreNoLogo && (!conf.noLogoInCM || !conf.noDelogo)) {
         if (conf.logoPath.size() == 0) {
             THROW(ArgumentException, "ロゴが指定されていません");
         }
     }
 
     // CM解析は４つ揃える必要がある
-    if (conf.chapterExePath.size() > 0 || conf.joinLogoScpPath.size() > 0) {
+    if (!tsAnalyzeOnly && (conf.chapterExePath.size() > 0 || conf.joinLogoScpPath.size() > 0)) {
         if (conf.chapterExePath.size() == 0) {
             THROW(ArgumentException, "chapter_exe.exeへのパスが設定されていません");
         }
@@ -802,10 +1116,10 @@ static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const
     }
 
     // exeを探す
-    if (conf.mode != _T("drcs") && !starts_with(conf.mode, _T("probe_"))) {
-        auto search = [](const tstring& path) {
-            return pathNormalize(SearchExe(path));
-            };
+    if (!tsAnalyzeOnly && conf.mode != _T("drcs") && !starts_with(conf.mode, _T("probe_"))) {
+        auto search = [resolveExecutable](const tstring& path) {
+            return pathNormalize(resolveExecutable(path));
+        };
         conf.chapterExePath = search(conf.chapterExePath);
         conf.encoderPath = search(conf.encoderPath);
         if (conf.encoderFilterPath.size() > 0) {
@@ -816,12 +1130,20 @@ static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const
             conf.nicoConvAssPath = search(conf.nicoConvAssPath);
         }
         if (!conf.nicoJKAssPath.empty()) {
-            conf.nicoJKAssPath = pathNormalize(conf.nicoJKAssPath);
+            const auto script = search(conf.nicoJKAssPath);
+            conf.nicoJKAssPath = pathNormalize(GetFullPathFrom(script.c_str(),
+                File::exists(script) ? nullptr : GetModuleDirectory().c_str()));
         }
         // ch_sid.txt は実際に使用する変換ツールと同じディレクトリに配置
-        const auto& nicoJKToolPath = !conf.nicoJKAssPath.empty()
+        // (nicojk_ass は exe_files 直下にあるが、.py を開発用に指定したときの場所にも対応して1つ上も探す)
+        // 両方を指定したときは、通常の取得に使うNicoConvASSのものを読む
+        const auto& nicoJKToolPath = !conf.nicoJKAssPath.empty() && !conf.nicoConvAssSpecified
             ? conf.nicoJKAssPath : conf.nicoConvAssPath;
-        conf.nicoConvChSidPath = pathGetDirectory(nicoJKToolPath) + _T("/ch_sid.txt");
+        const auto toolDir = pathGetDirectory(pathNormalize(GetFullPathFrom(nicoJKToolPath.c_str())));
+        conf.nicoConvChSidPath = toolDir + _T("/ch_sid.txt");
+        if (!File::exists(conf.nicoConvChSidPath) && File::exists(toolDir + _T("/../ch_sid.txt"))) {
+            conf.nicoConvChSidPath = pathNormalize(toolDir + _T("/../ch_sid.txt"));
+        }
         conf.mp4boxPath = search(conf.mp4boxPath);
         conf.mkvmergePath = search(conf.mkvmergePath);
         conf.muxerPath = search(conf.muxerPath);
@@ -841,16 +1163,24 @@ static std::unique_ptr<ConfigWrapper> parseArgs(AMTContext& ctx, int argc, const
         conf.srcFilePathOrg = conf.srcFilePath;
     }
 
+    validateAnalysisCachePathConflict(conf.analysisCachePath, conf.resumeDir);
+
+    if (!conf.analysisCachePath.empty()
+        && (rgy_path_is_same(conf.analysisCachePath, conf.srcFilePath)
+            || rgy_path_is_same(conf.analysisCachePath, conf.srcFilePathOrg))) {
+        THROW(ArgumentException, "解析キャッシュの出力先に入力TSは指定できません");
+    }
+
     return std::unique_ptr<ConfigWrapper>(new ConfigWrapper(ctx, conf));
 }
 
 // ネイティブ単体テスト用: parseArgsの結果を「キー=値」の改行区切りテキストにして返す。
-// 実行ファイル位置やPATH探索に依存する既定値は含めず、引数で明示した値と固定の既定値だけを出す。
+// 明示値と固定の既定値に加え、実況ツールとチャンネル表の解決済みパスを出す。
 // 作業ディレクトリはgetTmpDirが一時ディレクトリの作成を要するため含めない。
 // 成功時0、Amatsukaze例外 (引数の拒否。数値や種別の不正を含む) 時1、想定外の例外時2、
 // 引数不正時-1、出力バッファ不足時-2 (outputLengthに終端を除く必要文字数) を返す。
-extern "C" AMATSUKAZE_API int ParseCommandLineForTest(int argc, const tchar* const* argv,
-    tchar* output, size_t outputCapacity, size_t* outputLength) {
+static int parseCommandLineForTest(int argc, const tchar* const* argv,
+    tchar* output, size_t outputCapacity, size_t* outputLength, ResolveCliExecutable resolveExecutable) {
     constexpr int RESULT_REJECTED = 1;
     constexpr int RESULT_OTHER_EXCEPTION = 2;
     constexpr int RESULT_INVALID = -1;
@@ -859,7 +1189,7 @@ extern "C" AMATSUKAZE_API int ParseCommandLineForTest(int argc, const tchar* con
     *outputLength = 0;
     try {
         AMTContext ctx;
-        const auto setting = parseArgs(ctx, argc, const_cast<const tchar**>(argv));
+        const auto setting = parseArgs(ctx, argc, const_cast<const tchar**>(argv), resolveExecutable);
         tstring text;
         auto add = [&](const tchar* key, const tstring& value) { text += tstring(key) + _T("=") + value + _T("\n"); };
         auto addInt = [&](const tchar* key, long long value) { add(key, StringFormat(_T("%lld"), value)); };
@@ -899,11 +1229,30 @@ extern "C" AMATSUKAZE_API int ParseCommandLineForTest(int argc, const tchar* con
         addInt(_T("audio_bitrate"), setting->getAudioBitrateInKbps());
         addInt(_T("max_frames"), setting->getMaxFrames());
         addInt(_T("nicojk_mask"), setting->getNicoJKMask());
+        const auto& source = setting->getNicoJKSource();
+        add(_T("nicojk_file"), source.file);
+        add(_T("nicojk_ass_path"), setting->getNicoJKAssPath());
+        add(_T("nicojk_ch_sid_path"), setting->getNicoConvChSidPath());
+        add(_T("nicojk_ref"), source.ref);
+        add(_T("nicojk_ref_mode"), source.refMode.empty() ? _T("merge") : source.refMode);
+        add(_T("nicojk_ref_sid"), source.refSid ? StringFormat(_T("%d"), *source.refSid) : _T(""));
+        add(_T("nicojk_alt"), source.alt);
+        add(_T("nicojk_program_title"), source.programTitle);
+        add(_T("nicojk_dump_dir"), source.dumpDir);
+        add(_T("nicojk_channel"), source.channel ? StringFormat(_T("%d"), *source.channel) : _T(""));
+        add(_T("nicojk_start"), source.start ? StringFormat(_T("%.6f"), *source.start) : _T(""));
+        add(_T("nicojk_program_start"), source.programStart ? StringFormat(_T("%.6f"), *source.programStart) : _T(""));
+        add(_T("nicojk_offset"), source.offset ? StringFormat(_T("%.6f"), *source.offset) : _T(""));
         addInt(_T("print_prefix"), setting->getPrintPrefix());
         addInt(_T("sar_x"), setting->getUserSAR().first);
         addInt(_T("sar_y"), setting->getUserSAR().second);
         add(_T("logo"), join(setting->getLogoPath()));
         add(_T("erase_logo"), join(setting->getEraseLogoPath()));
+        add(_T("resume_dir"), setting->getResumeDir());
+        add(_T("analysis_cache"), setting->getAnalysisCachePath());
+        addInt(_T("output_chapter_exe"), setting->isOutputChapterExeEnabled());
+        add(_T("chapter_exe_output0"), setting->getChapterExeOutputPath(0));
+        add(_T("chapter_exe_output1"), setting->getChapterExeOutputPath(1));
         *outputLength = text.size();
         if (output == nullptr || outputCapacity < text.size() + 1) return RESULT_BUFFER_TOO_SMALL;
         std::copy(text.begin(), text.end(), output);
@@ -913,6 +1262,35 @@ extern "C" AMATSUKAZE_API int ParseCommandLineForTest(int argc, const tchar* con
         return RESULT_REJECTED;
     } catch (const std::exception&) {
         return RESULT_OTHER_EXCEPTION;
+    }
+}
+
+extern "C" AMATSUKAZE_API int ParseCommandLineForTest(int argc, const tchar* const* argv,
+    tchar* output, size_t outputCapacity, size_t* outputLength) {
+    // 引数の値や既定値の試験では、ホストのPATHから実行ファイルを探索しない。
+    return parseCommandLineForTest(argc, argv, output, outputCapacity, outputLength,
+        [](const tstring& path) { return path; });
+}
+
+extern "C" AMATSUKAZE_API int ParseCommandLineWithExecutableSearchForTest(int argc, const tchar* const* argv,
+    tchar* output, size_t outputCapacity, size_t* outputLength) {
+    return parseCommandLineForTest(argc, argv, output, outputCapacity, outputLength, SearchExe);
+}
+
+extern "C" AMATSUKAZE_API int ReadNicoJKScriptLogFlagForTest(int argc, const tchar* argv[]) {
+    try {
+        AMTContext ctx;
+        const auto setting = parseArgs(ctx, argc, argv, [](const tstring& path) { return path; });
+        NicoJK nicojk(ctx, *setting);
+        constexpr int serviceId = 23608;
+        constexpr time_t startTime = 1700000000;
+        constexpr int duration = 60;
+        const auto args = nicojk.MakeNicoJKScriptArgs(_T(""), serviceId, startTime, duration);
+        return (args + _T(" ")).find(_T(" --prefer-nicojk-log ")) != tstring::npos ? 1 : 0;
+    } catch (const Exception&) {
+        return -1;
+    } catch (const std::exception&) {
+        return -1;
     }
 }
 
@@ -955,16 +1333,18 @@ static void amatsukaze_av_log_callback(
     }
 }
 
+int NicoJKWavMain(AMTContext& ctx, const ConfigWrapper& setting);
+
 static int amatsukazeTranscodeMain(AMTContext& ctx, const ConfigWrapper& setting) {
     try {
 
-        if (setting.isSubtitlesEnabled()) {
+        if (!setting.isTsAnalyzeOnly() && setting.isSubtitlesEnabled()) {
             // DRCSマッピングをロード
             ctx.loadDRCSMapping(setting.getDRCSMapPath());
         }
 
         tstring mode = setting.getMode();
-        if (mode == _T("ts") || mode == _T("cm"))
+        if (mode == _T("ts") || setting.isAnalysisOnly())
             transcodeMain(ctx, setting);
         else if (mode == _T("g"))
             transcodeSimpleMain(ctx, setting);
@@ -975,6 +1355,8 @@ static int amatsukazeTranscodeMain(AMTContext& ctx, const ConfigWrapper& setting
         else if (mode == _T("probe_audio"))
             detectAudioMain(ctx, setting);
 
+        else if (mode == _T("nicojk_wav"))
+            return NicoJKWavMain(ctx, setting);
         else if (mode == _T("test_print_crc"))
             return test::PrintCRCTable(ctx, setting);
         else if (mode == _T("test_crc"))

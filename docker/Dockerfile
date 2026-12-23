@@ -81,9 +81,9 @@ ARG ARCH=amd64
 ARG UBUNTU_NAME=noble
 # VCEEncCは常にVA-API (Mesa) で導入し、AMFは任意とする
 ARG ENABLE_VCEENC_AMF=0
-ARG QSVENCC_VER=8.37
-ARG NVENCC_VER=9.40
-ARG VCEENCC_VER=9.22
+ARG QSVENCC_VER=8.40
+ARG NVENCC_VER=9.44
+ARG VCEENCC_VER=9.25
 # NVEncCのnvrtc用。24.04向けリポジトリに11.8は無いため、22.04向けのdebを直接導入する
 # NVEncCは無印のlibnvrtc.soをdlopenするが、このdebには含まれないためリンクを追加する
 ARG CUDA_NVRTC_DEB=cuda-nvrtc-12-9_12.9.86-1_amd64.deb

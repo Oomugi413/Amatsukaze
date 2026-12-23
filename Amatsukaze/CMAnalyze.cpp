@@ -12,9 +12,12 @@
 #include <chrono>
 #include <cmath>
 #include <iomanip>
+#include <limits>
+#include <stdexcept>
 #include <sstream>
 #include <thread>
 #include "CMAnalyze.h"
+#include "AmatsukazeTestImpl.h"
 #include "AMTSource.h"
 #include "LogoDecodeThreadPolicy.h"
 
@@ -27,6 +30,46 @@ DECODER_TYPE GetLogoAnalysisDecoderType(const DecoderSetting& decoderSetting, co
     case VS_H265:  return decoderSetting.hevc;
     default:       return DECODER_DEFAULT;
     }
+}
+
+std::vector<int> ParseTrimAVS(const std::string& str) {
+    static const std::regex trim(R"(trim\s*\(\s*(\d+)\s*,\s*(\d+)\s*\))", std::regex::icase);
+    std::vector<int> trims;
+    const std::sregex_iterator end;
+    for (auto it = std::sregex_iterator(str.begin(), str.end(), trim); it != end; ++it) {
+        const int start = std::stoi((*it)[1].str());
+        const int last = std::stoi((*it)[2].str());
+        if (last == std::numeric_limits<int>::max()) {
+            throw std::out_of_range("Trimの終了フレームが範囲外です");
+        }
+        trims.push_back(start);
+        trims.push_back(last + 1);
+    }
+    return trims;
+}
+
+std::vector<int> ReadGeneratedTrimAVS(const tstring& path, int numFrames) {
+    File file(path, _T("r"));
+    std::string line;
+    // 空行は全カットを表せる。解析の成立はJLS詳細ファイルでも別に確認する。
+    if (!file.getline(line)) {
+        THROWF(FormatException, "join_logo_scp.exeの出力AVSファイルが不正です: %s", path.c_str());
+    }
+
+    std::vector<int> trims;
+    try {
+        trims = ParseTrimAVS(line);
+    } catch (const std::out_of_range&) {
+        THROWF(FormatException, "join_logo_scp.exeの出力AVSファイルのフレーム番号が範囲外です: %s", path.c_str());
+    }
+    int previousEnd = 0;
+    for (size_t i = 0; i < trims.size(); i += 2) {
+        if (trims[i] < previousEnd || trims[i] >= trims[i + 1] || trims[i + 1] > numFrames) {
+            THROWF(FormatException, "join_logo_scp.exeの出力AVSファイルの区間が不正です: %s", path.c_str());
+        }
+        previousEnd = trims[i + 1];
+    }
+    return trims;
 }
 
 }
@@ -60,6 +103,13 @@ CMAnalyze::CMAnalyze(AMTContext& ctx,
     setting_(setting),
     logoAnalysisDone(false),
     logopath(),
+    analysisCacheLogoReuse(),
+    analysisCacheLogoCacheAttempted(false),
+    analysisCacheLogoCacheHit(false),
+    analysisCacheLogoAnalysisAttempted(false),
+    logoLoadHashes(),
+    selectedLogoLoadHash(),
+    logoScanRanges(),
     logoMatchFailKind(LogoMatchFailKind::None),
     logoMatchFailMessage(),
     trims(),
@@ -96,7 +146,7 @@ void CMAnalyze::analyze(const int serviceId, const int videoFileIndex, const Vid
     // チャプター・CM解析
     if (analyzeChapterAndCM) {
         ctx.infoF(_T("チャプター・CM解析開始"));
-        const bool noLogoInCM = setting_.isNoLogoInCM() || logoOffInJL(videoFileIndex);
+        const bool noLogoInCM = setting_.isNoLogoInCM() || hasLogoOffInJL(setting_);
         if (noLogoInCM) {
             ctx.info(_T("チャプター・CM解析にロゴを使用しません。"));
         } else {
@@ -157,7 +207,7 @@ void CMAnalyze::analyzeChapterCM(const int serviceId, const int videoFileIndex, 
     PrintFileAll(setting_.getTmpJlsPath(videoFileIndex));
 
     // AVSファイルからCM区間を読む
-    readTrimAVS(videoFileIndex, numFrames);
+    trims = ReadGeneratedTrimAVS(setting_.getTmpTrimAVSPath(videoFileIndex), numFrames);
     ctx.infoF(_T("trimAVS読み込み完了"));
 
     // シーンチェンジ
@@ -268,7 +318,7 @@ void CMAnalyze::inputTrimAVS(int numFrames, const tstring& trimavsPath) {
     if (!file.getline(str)) {
         THROW(FormatException, "TrimAVSファイルが読めません");
     }
-    readTrimAVS(str, numFrames);
+    trims = ParseTrimAVS(str);
 
     // cmzonesに反映
     makeCMZones(numFrames);
@@ -345,6 +395,7 @@ void CMAnalyze::restore(const tstring& logoPath, const std::vector<int>& trims, 
         makeCMZones(numFrames);
     }
 }
+
 CMAnalyze::MySubProcess::MySubProcess(const tstring& args, File* out, File* err)
     : EventBaseSubProcess(args)
     , out(out)
@@ -402,12 +453,116 @@ int CMAnalyze::getPreferredThreads(const int processorCount) const {
 }
 
 void CMAnalyze::logoFrame(const int serviceId, const int videoFileIndex, const VideoFormat& inputFormat, const int numFrames, const tstring& avspath) {
+    analysisCacheLogoAnalysisAttempted = true;
     const auto& logoPath = setting_.getLogoPath();
     const auto& eraseLogoPath = setting_.getEraseLogoPath();
 
+    logoScanRanges.clear();
+    if (!trims.empty() && (trims.size() % 2) == 0) {
+        for (size_t index = 0; index < trims.size(); index += 2) {
+            const int32_t start = std::max(0, trims[index]);
+            const int32_t endExclusive = std::min(numFrames, trims[index + 1]);
+            if (start < endExclusive) {
+                logoScanRanges.push_back({ start, endExclusive });
+            }
+        }
+        if (logoScanRanges.empty()) {
+            // LogoFrameは有効範囲が空なら全映像を走査する。
+            logoScanRanges.clear();
+        }
+    }
+
     std::vector<tstring> allLogoPath = logoPath;
     allLogoPath.insert(allLogoPath.end(), eraseLogoPath.begin(), eraseLogoPath.end());
-    logo::LogoFrame logof(ctx, allLogoPath, 0.35f);
+    const bool captureLogoHashes = !setting_.getAnalysisCachePath().empty() && eraseLogoPath.empty();
+    const bool deferLogoPreparation = captureLogoHashes && analysisCacheLogoReuse.hasCachedCandidateData;
+    logo::LogoFrame logof(ctx, allLogoPath, 0.35f, captureLogoHashes, deferLogoPreparation);
+    logoLoadHashes = logof.getLoadedHashes();
+    selectedLogoLoadHash = {};
+
+    if (captureLogoHashes && analysisCacheLogoReuse.hasCachedCandidateData) {
+        analysisCacheLogoCacheAttempted = true;
+        tstring missReason;
+        auto setMiss = [&](const TCHAR* reason) {
+            if (missReason.empty()) missReason = reason;
+        };
+        if (!analysisCacheLogoReuse.hasSelectedLogo) {
+            setMiss(_T("保存結果に選択済みロゴがありません"));
+        } else if (analysisCacheLogoReuse.selectedLogoPath.empty()
+            || analysisCacheLogoReuse.logoFrameBytes.empty()) {
+            setMiss(_T("保存済みロゴパスまたはLogoFrameがありません"));
+        } else if (analysisCacheLogoReuse.scanRanges != logoScanRanges) {
+            setMiss(_T("実際のロゴ走査範囲が一致しません"));
+        } else if (analysisCacheLogoReuse.detectionLogoHashes.size() != logoPath.size()
+            || analysisCacheLogoReuse.eraseLogoHashes.size() != eraseLogoPath.size()
+            || logoLoadHashes.size() != allLogoPath.size()) {
+            setMiss(_T("ロゴ候補数が一致しません"));
+        }
+        if (missReason.empty()) {
+            for (size_t index = 0; index < allLogoPath.size(); index++) {
+                const auto& actual = logoLoadHashes[index];
+                const auto& expected = index < logoPath.size()
+                    ? analysisCacheLogoReuse.detectionLogoHashes[index]
+                    : analysisCacheLogoReuse.eraseLogoHashes[index - logoPath.size()];
+                if (!actual.available) {
+                    setMiss(_T("現在のロゴ候補をLogoData::Loadで読み込めません"));
+                    break;
+                }
+                if (actual.sha256 != expected) {
+                    setMiss(_T("ロゴ候補のSHA-256が一致しません"));
+                    break;
+                }
+            }
+        }
+        if (missReason.empty()) {
+            try {
+                logo::LogoLoadHash selectedHash = {};
+                bool selectedHashLoaded = false;
+                const auto selectedFilename = PathGetFilename(analysisCacheLogoReuse.selectedLogoPath);
+                // 責務: 設定済みロゴ候補のhashを再利用し、選択ロゴの重複読込を避ける。
+                for (size_t index = 0; index < logoPath.size(); index++) {
+                    if (PathGetFilename(logoPath[index]) == selectedFilename) {
+                        selectedHash = logoLoadHashes[index];
+                        selectedHashLoaded = true;
+                        break;
+                    }
+                }
+                if (!selectedHashLoaded) {
+                    logo::LogoHeader selectedHeader;
+                    const auto selectedData = logo::LogoData::Load(
+                        analysisCacheLogoReuse.selectedLogoPath, &selectedHeader, &selectedHash);
+                    (void)selectedData;
+                }
+                if (!selectedHash.available) {
+                    setMiss(_T("選択済みロゴのSHA-256を取得できません"));
+                } else if (selectedHash.sha256 != analysisCacheLogoReuse.selectedLogoHash) {
+                    setMiss(_T("選択済みロゴのSHA-256が一致しません"));
+                } else {
+                    File cachedLogoFrame(setting_.getTmpLogoFramePath(videoFileIndex), _T("wb"));
+                    cachedLogoFrame.write(MemoryChunk(
+                        const_cast<uint8_t*>(analysisCacheLogoReuse.logoFrameBytes.data()),
+                        analysisCacheLogoReuse.logoFrameBytes.size()));
+                    cachedLogoFrame.flush();
+                    logopath = analysisCacheLogoReuse.selectedLogoPath;
+                    selectedLogoLoadHash = selectedHash;
+                    analysisCacheLogoCacheHit = true;
+                    logoAnalysisDone = true;
+                    ctx.infoF(_T("[解析キャッシュ再利用] 映像%d: hit (選択済みロゴとLogoFrame、SHA-256、走査範囲が一致)"),
+                        videoFileIndex + 1);
+                    return;
+                }
+            } catch (const Exception& e) {
+                rgy_file_remove(setting_.getTmpLogoFramePath(videoFileIndex).c_str());
+                missReason = StringFormat(_T("保存済み選択ロゴを読み込めません: %s"), e.message());
+            } catch (const std::exception& e) {
+                rgy_file_remove(setting_.getTmpLogoFramePath(videoFileIndex).c_str());
+                missReason = StringFormat(_T("保存済み選択ロゴを読み込めません: %s"), char_to_tstring(e.what()).c_str());
+            }
+        }
+        ctx.infoF(_T("[解析キャッシュ再利用] 映像%d: miss (%s)。通常のロゴ解析を実行します"),
+            videoFileIndex + 1, missReason.c_str());
+    }
+    logof.prepareLogoData();
 
     if (trims.size() > 0 && (trims.size() % 2) == 0) {
         ctx.infoF(_T("解析範囲"));
@@ -519,6 +674,10 @@ void CMAnalyze::logoFrame(const int serviceId, const int videoFileIndex, const V
             }
         } else {
             logopath = setting_.getLogoPath()[logof.getBestLogo()];
+            const int selectedIndex = logof.getBestLogo();
+            if (selectedIndex >= 0 && static_cast<size_t>(selectedIndex) < logoLoadHashes.size()) {
+                selectedLogoLoadHash = logoLoadHashes[selectedIndex];
+            }
             ctx.infoF(_T("選択したロゴ: %s (一致率: %.2f)"), logopath.c_str(), logof.getLogoRatio());
         }
     }
@@ -594,7 +753,9 @@ bool CMAnalyze::tryAutoDetectAndRetryLogo(const int serviceId, const int videoFi
 
         ctx.info(_T("[自動ロゴ検出] 仮ロゴで再解析を開始します"));
         std::vector<tstring> autoLogoPathVec = { tmpLogoPath };
-        logo::LogoFrame autoLogof(ctx, autoLogoPathVec, 0.35f);
+        const bool captureLogoHashes = !setting_.getAnalysisCachePath().empty()
+            && setting_.getEraseLogoPath().empty();
+        logo::LogoFrame autoLogof(ctx, autoLogoPathVec, 0.35f, captureLogoHashes);
 
         int duration = 0;
         std::atomic<int> startThreads = 0;
@@ -711,6 +872,9 @@ bool CMAnalyze::tryAutoDetectAndRetryLogo(const int serviceId, const int videoFi
 
         autoLogof.writeResult(setting_.getTmpLogoFramePath(videoFileIndex));
         logopath = savedLogoPath;
+        if (!autoLogof.getLoadedHashes().empty()) {
+            selectedLogoLoadHash = autoLogof.getLoadedHashes().front();
+        }
         cleanup();
         return true;
     } catch (const Exception& e) {
@@ -747,15 +911,29 @@ void CMAnalyze::chapterExe(int videoFileIndex, const VideoFormat& inputFormat, c
     auto args = MakeChapterExeArgs(videoFileIndex, inputFormat, avspath);
     ctx.infoF(_T("%s"), args);
     MySubProcess process(args, &stdoutf, &stderrf);
+    process.start();
     int exitCode = process.join();
     if (exitCode != 0) {
         THROWF(FormatException, "ChapterExeがエラーコード(%d)を返しました", exitCode);
+    }
+    // 設定が有効な場合は、解析結果を入力TSと同じディレクトリに出力する。
+    // 出力先への書き込みに失敗してもエンコード自体は止めない。
+    if (setting_.isOutputChapterExeEnabled()) {
+        const auto srcPath = setting_.getTmpChapterExePath(videoFileIndex);
+        const auto dstPath = setting_.getChapterExeOutputPath(videoFileIndex);
+        if (!rgy_file_copy(srcPath, dstPath, true)) {
+            ctx.warnF(_T("[chapter_exe結果出力] コピーに失敗しました: %s -> %s"),
+                srcPath.c_str(), dstPath.c_str());
+        } else {
+            ctx.infoF(_T("[chapter_exe結果出力] 出力しました: %s"), dstPath.c_str());
+        }
     }
 }
 
 tstring CMAnalyze::MakeJoinLogoScpArgs(int videoFileIndex) {
     StringBuilderT sb;
     sb.append(_T("\"%s\""), setting_.getJoinLogoScpPath());
+    // 責務: JLのLogoOff判定後、選択済みロゴがある場合だけCM判定へ渡す。
     if (logopath.size() > 0) {
         sb.append(_T(" -inlogo \"%s\""), pathToOS(setting_.getTmpLogoFramePath(videoFileIndex)));
     }
@@ -784,31 +962,10 @@ void CMAnalyze::joinLogoScp(int videoFileIndex, int serviceId) {
     ctx.infoF(_T("SERVICE_ID   : %d"), serviceId);
     ctx.infoF(_T("CLI_OUT_PATH : %s"), clioutpath);
     MySubProcess process(args);
+    process.start();
     int exitCode = process.join();
     if (exitCode != 0) {
         THROWF(FormatException, "join_logo_scp.exeがエラーコード(%d)を返しました", exitCode);
-    }
-}
-
-void CMAnalyze::readTrimAVS(int videoFileIndex, int numFrames) {
-    File file(setting_.getTmpTrimAVSPath(videoFileIndex), _T("r"));
-    std::string str;
-    if (!file.getline(str)) {
-        THROW(FormatException, "join_logo_scp.exeの出力AVSファイルが読めません");
-    }
-    readTrimAVS(str, numFrames);
-}
-
-void CMAnalyze::readTrimAVS(std::string str, int numFrames) {
-    std::transform(str.begin(), str.end(), str.begin(), ::tolower);
-    std::regex re("trim\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\)");
-    std::sregex_iterator iter(str.begin(), str.end(), re);
-    std::sregex_iterator end;
-
-    trims.clear();
-    for (; iter != end; iter++) {
-        trims.push_back(std::stoi((*iter)[1].str()));
-        trims.push_back(std::stoi((*iter)[2].str()) + 1);
     }
 }
 
@@ -871,8 +1028,8 @@ void CMAnalyze::readSceneChanges(int videoFileIndex) {
     THROW(FormatException, "ChapterExe.exeの標準出力・標準エラー出力から解析結果が読めません");
 }
 
-bool CMAnalyze::logoOffInJL(const int videoFileIndex) const {
-    File file(setting_.getJoinLogoScpCmdPath(), _T("r"));
+bool CMAnalyze::hasLogoOffInJL(const ConfigWrapper& setting) {
+    File file(setting.getJoinLogoScpCmdPath(), _T("r"));
     std::string str;
     while (file.getline(str)) {
         // str の # 以降は削除する (コメント)
@@ -915,7 +1072,39 @@ MakeChapter::MakeChapter(AMTContext& ctx,
     : AMTObject(ctx)
     , setting(setting)
     , reformInfo(reformInfo) {
-    makeBase(trims, readJls(setting.getTmpJlsPath(videoFileIndex)));
+    const auto path = setting.getTmpJlsPath(videoFileIndex);
+    auto elements = readJls(path);
+    if (elements.empty()) {
+        THROWF(FormatException, "join_logo_scp.exeの詳細ファイルに有効なチャプター区間がありません: %s", path.c_str());
+    }
+    makeBase(trims, std::move(elements));
+}
+
+extern "C" AMATSUKAZE_API int CheckGeneratedCmOutputForTest(
+    const tchar* workDir, int numFrames) {
+    try {
+        AMTContext ctx;
+        Config config{};
+        config.resumeDir = workDir;
+        config.encoderFilter = ENCODER_INVALID;
+        config.noRemoveTmp = true;
+        ConfigWrapper setting(ctx, config);
+        setting.CreateTempDir();
+
+        const auto trims = ReadGeneratedTrimAVS(setting.getTmpTrimAVSPath(0), numFrames);
+        std::vector<FileVideoFrameInfo> video;
+        std::vector<FileAudioFrameInfo> audio;
+        std::vector<CaptionItem> caption;
+        std::vector<StreamEvent> events;
+        std::vector<TimeInfo> times;
+        StreamReformInfo reformInfo(ctx, 1, video, audio, caption, events, times);
+        MakeChapter chapter(ctx, setting, reformInfo, 0, trims);
+        return 0;
+    } catch (const FormatException&) {
+        return 1;
+    } catch (...) {
+        return -1;
+    }
 }
 
 void MakeChapter::exec(EncodeFileKey key) {
@@ -927,29 +1116,27 @@ void MakeChapter::exec(EncodeFileKey key) {
 
 std::vector<MakeChapter::JlsElement> MakeChapter::readJls(const tstring& jlspath) {
     File file(jlspath, _T("r"));
-    std::regex re("^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+([-\\d]+)\\s+(\\d+).*:(\\S+)");
-    std::regex reOld("^\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+([-\\d]+)\\s+(\\d+)");
-    std::string str;
+    // 旧形式と注記に従来どおり対応し、チャプターと認識された行だけ検証する。
+    static const std::regex row(R"(^\s*(\d+)\s+(-?\d+)\s+(\d+)\s+[-\d]+\s+\d+.*:(\S+))");
+    static const std::regex oldRow(R"(^\s*(\d+)\s+(-?\d+)\s+(\d+)\s+[-\d]+\s+\d+)");
     std::vector<JlsElement> elements;
-    while (file.getline(str)) {
-        std::smatch m;
-        if (std::regex_search(str, m, re)) {
-            JlsElement elem = {
-                std::stoi(m[1].str()),
-                std::stoi(m[2].str()) + 1,
-                std::stoi(m[3].str()),
-                m[6].str()
-            };
-            elements.push_back(elem);
-        } else if (std::regex_search(str, m, reOld)) {
-            JlsElement elem = {
-                std::stoi(m[1].str()),
-                std::stoi(m[2].str()) + 1,
-                std::stoi(m[3].str()),
-                ""
-            };
-            elements.push_back(elem);
+    std::string line;
+    while (file.getline(line)) {
+        std::smatch match;
+        const bool hasComment = std::regex_search(line, match, row);
+        if (!hasComment && !std::regex_search(line, match, oldRow)) continue;
+        int start = 0, last = 0, seconds = 0;
+        try {
+            start = std::stoi(match[1].str());
+            last = std::stoi(match[2].str());
+            seconds = std::stoi(match[3].str());
+        } catch (const std::out_of_range&) {
+            THROWF(FormatException, "join_logo_scp.exeの詳細ファイルの数値が範囲外です: %s", jlspath.c_str());
         }
+        if (last == std::numeric_limits<int>::max() || start > last) {
+            THROWF(FormatException, "join_logo_scp.exeの詳細ファイルのチャプター区間が不正です: %s", jlspath.c_str());
+        }
+        elements.push_back({ start, last + 1, seconds, hasComment ? match[4].str() : "" });
     }
     return elements;
 }
@@ -964,7 +1151,8 @@ void MakeChapter::makeBase(std::vector<int> trims, std::vector<JlsElement> eleme
     // isCut, isCMフラグを生成
     for (int i = 0; i < (int)elements.size(); i++) {
         auto& e = elements[i];
-        int trimIdx = (int)(std::lower_bound(trims.begin(), trims.end(), (e.frameStart + e.frameEnd) / 2) - trims.begin());
+        const int midpoint = e.frameStart + (e.frameEnd - e.frameStart) / 2;
+        int trimIdx = (int)(std::lower_bound(trims.begin(), trims.end(), midpoint) - trims.begin());
         e.isCut = !(trimIdx % 2);
         e.isCM = (e.comment == "CM");
         e.isOld = (e.comment.size() == 0);

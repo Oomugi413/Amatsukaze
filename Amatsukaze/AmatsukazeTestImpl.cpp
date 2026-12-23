@@ -7,6 +7,8 @@
 */
 
 #include "AmatsukazeTestImpl.h"
+#include "CMAnalyze.h"
+#include "FileUtils.h"
 #include "faad.h"
 #include <thread>
 #include <chrono>
@@ -369,9 +371,52 @@
     };
 
     ProcTest proc;
+    proc.start();
     proc.join();
 
     return 0;
+}
+
+extern "C" AMATSUKAZE_API int TestSubProcessStartOrder(const tchar* childCommand) {
+    StdRedirectedSubProcess process(childCommand, 2, false, false, true);
+    // 子は標準入力の合図が届くまで何も書かない。
+    // joinableの観測なので、スレッドが実際に実行された時刻に依存しない。
+    if (process.isRunning()) {
+        process.join();
+        return 1;
+    }
+    process.start();
+    uint8_t go = 'G';
+    process.write(MemoryChunk(&go, sizeof(go)));
+    if (process.join() != 23 || process.join() != 23 || process.isRunning()) return 2;
+
+    bool outSeen = false;
+    bool errSeen = false;
+    for (const auto& line : process.getCapturedLines()) {
+        const std::string text(line.begin(), line.end());
+        outSeen |= text == "child stdout";
+        errSeen |= text == "child stderr";
+    }
+    if (!outSeen || !errSeen || process.getCapturedLines().size() != 2) return 3;
+
+    // フィルタのstdoutを回収スレッドで消費せず、下流のstdinへ渡す。
+    StdRedirectedSubProcess producer(tstring(childCommand) + _T(" --forward"), 2, false, false, true, {}, true);
+    StdRedirectedSubProcess consumer(childCommand, 2, false, false, true);
+    producer.start();
+    auto forwarded = producer.detachStdOutReadHandle();
+    if (!forwarded) return 4;
+    try {
+        consumer.start(&forwarded);
+        producer.write(MemoryChunk(&go, sizeof(go)));
+    } catch (...) {
+        closePipeHandle(forwarded);
+        producer.join();
+        throw;
+    }
+    const int producerExit = producer.join();
+    const int consumerExit = consumer.join();
+    return !forwarded && producerExit == 7 && consumerExit == 23
+        && producer.getCapturedLines().size() == 1 && consumer.getCapturedLines().size() == 2 ? 0 : 4;
 }
 
 /* static */ int test::FileStreamInfo(AMTContext& ctx, const ConfigWrapper& setting) {
@@ -1021,5 +1066,83 @@ extern "C" AMATSUKAZE_API int ApplyCMCutOffsetForTest(int frameCount,
         return 0;
     } catch (...) {
         return -1;
+    }
+}
+
+namespace {
+int evaluateLegacyLogoOffInJL(const tstring& commandPath) {
+    try {
+        File file(commandPath, _T("r"));
+        std::string str;
+        while (file.getline(str)) {
+            auto pos = str.find('#');
+            if (pos != std::string::npos) {
+                str.erase(pos);
+            }
+            if (str.find("LogoOff") != std::string::npos) {
+                return LOGO_OFF_IN_JL_TEST_MATCH;
+            }
+        }
+        return LOGO_OFF_IN_JL_TEST_NO_MATCH;
+    } catch (const IOException&) {
+        return LOGO_OFF_IN_JL_TEST_IO_ERROR;
+    } catch (...) {
+        return LOGO_OFF_IN_JL_TEST_UNEXPECTED_ERROR;
+    }
+}
+
+int evaluateCurrentLogoOffInJL(const ConfigWrapper& setting) {
+    try {
+        return CMAnalyze::hasLogoOffInJL(setting)
+            ? LOGO_OFF_IN_JL_TEST_MATCH
+            : LOGO_OFF_IN_JL_TEST_NO_MATCH;
+    } catch (const IOException&) {
+        return LOGO_OFF_IN_JL_TEST_IO_ERROR;
+    } catch (...) {
+        return LOGO_OFF_IN_JL_TEST_UNEXPECTED_ERROR;
+    }
+}
+}
+
+extern "C" AMATSUKAZE_API int CompareLogoOffInJLForTest(
+    const tchar* commandPath, int* legacyOutcome, int* currentOutcome) {
+    if (commandPath == nullptr || legacyOutcome == nullptr || currentOutcome == nullptr) {
+        return LOGO_OFF_IN_JL_TEST_INVALID_ARGUMENT;
+    }
+    try {
+        AMTContext ctx;
+        Config config{};
+        config.encoderFilter = ENCODER_INVALID;
+        config.audioFormatChangeMode = AFC_SPLIT;
+        config.joinLogoScpCmdPath = commandPath;
+        ConfigWrapper setting(ctx, config);
+
+        *legacyOutcome = evaluateLegacyLogoOffInJL(commandPath);
+        *currentOutcome = evaluateCurrentLogoOffInJL(setting);
+        return LOGO_OFF_IN_JL_TEST_SUCCESS;
+    } catch (...) {
+        return LOGO_OFF_IN_JL_TEST_SETUP_ERROR;
+    }
+}
+
+extern "C" AMATSUKAZE_API int CheckLogoFramePreparationForTest(
+    const tchar* logoPath, int* eagerMaxYSize,
+    int* deferredMaxYSizeBefore, int* deferredMaxYSizeAfter) {
+    if (logoPath == nullptr || eagerMaxYSize == nullptr ||
+        deferredMaxYSizeBefore == nullptr || deferredMaxYSizeAfter == nullptr) {
+        return -1;
+    }
+    try {
+        AMTContext ctx;
+        const std::vector<tstring> logoFiles = { logoPath };
+        logo::LogoFrame eager(ctx, logoFiles, 0.35f, true, false);
+        logo::LogoFrame deferred(ctx, logoFiles, 0.35f, true, true);
+        *eagerMaxYSize = eager.getMaxYSize();
+        *deferredMaxYSizeBefore = deferred.getMaxYSize();
+        deferred.prepareLogoData();
+        *deferredMaxYSizeAfter = deferred.getMaxYSize();
+        return 0;
+    } catch (...) {
+        return -2;
     }
 }

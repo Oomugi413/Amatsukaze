@@ -1415,6 +1415,10 @@ namespace Amatsukaze.Models
             rd["AMT.SplitterBrush"] = new SolidColorBrush(splitter);
             rd["AMT.SplitterHoverBrush"] = new SolidColorBrush(splitterHover);
 
+            // チェック・解析の完了色は標準とライトで共通。文字色は通常の完了と同じ。
+            rd["AMT.StateCheckCompleteBackgroundBrush"] = new SolidColorBrush(isDark ? Color.FromRgb(0x35, 0x5E, 0x83) : Color.FromRgb(0xD5, 0xE8, 0xFF));
+            rd["AMT.StateCmAnalysisCompleteBackgroundBrush"] = new SolidColorBrush(isDark ? Color.FromRgb(0x51, 0x48, 0x81) : Color.FromRgb(0xC8, 0xC3, 0xFF));
+
             // Queue 状態色
             if (isStandard)
             {
@@ -1596,13 +1600,13 @@ namespace Amatsukaze.Models
                     item.IntVideoFileSize.ToString(),
                     item.OutFileSize.ToString(),
                     item.DisplayCompressionRate,
-                    (item.AudioDiff?.TotalSrcFrames ?? 0).ToString(),
-                    (item.AudioDiff?.TotalOutFrames ?? 0).ToString(),
-                    (item.AudioDiff?.TotalOutUniqueFrames ?? 0).ToString(),
-                    (item.AudioDiff?.NotIncludedPer ?? 0).ToString(),
-                    (item.AudioDiff?.AvgDiff ?? 0).ToString(),
-                    (item.AudioDiff?.MaxDiff ?? 0).ToString(),
-                    (item.AudioDiff?.MaxDiffPos ?? 0).ToString()
+                    item.AudioDiff?.TotalSrcFrames.ToString() ?? "",
+                    item.AudioDiff?.TotalOutFrames.ToString() ?? "",
+                    item.AudioDiff?.TotalOutUniqueFrames.ToString() ?? "",
+                    item.AudioDiff?.NotIncludedPer.ToString() ?? "",
+                    item.AudioDiff?.AvgDiff.ToString() ?? "",
+                    item.AudioDiff?.MaxDiff.ToString() ?? "",
+                    item.AudioDiff?.MaxDiffPos.ToString() ?? ""
                 };
                 sw.WriteLine(string.Join(",", row));
             }
@@ -2137,6 +2141,7 @@ namespace Amatsukaze.Models
                 profile.NoDelogo = data.Profile.NoDelogo;
                 profile.ParallelLogoAnalysis = data.Profile.ParallelLogoAnalysis;
                 profile.EnableNicoJK = data.Profile.EnableNicoJK;
+                profile.NicoJKReferenceMode = data.Profile.NicoJKReferenceMode;
                 profile.IgnoreNicoJKError = data.Profile.IgnoreNicoJKError;
                 profile.NicoJKLog = data.Profile.NicoJKLog;
                 profile.NicoJKFormat720S = data.Profile.NicoJKFormats[0];
@@ -2146,6 +2151,7 @@ namespace Amatsukaze.Models
                 profile.MoveInputFile = !data.Profile.DisableMoveInputFile;
                 profile.MoveEDCBFiles = profile.MoveInputFile ? data.Profile.MoveEDCBFiles : false;
                 profile.NoRemoveTmp = data.Profile.NoRemoveTmp;
+                profile.EnableAnalysisReuse = data.Profile.EnableAnalysisReuse;
                 profile.DisableLogFile = data.Profile.DisableLogFile;
                 profile.EnableCMLogFile = data.Profile.EnableCMLogFile;
                 profile.SaveProfileText = data.Profile.SaveProfileText;
@@ -2211,6 +2217,7 @@ namespace Amatsukaze.Models
 
                 profile.PreEncodeBatchFile = data.Profile.PreEncodeBatchFile;
                 profile.IsModified = false;
+                profile.RememberAppliedProfile();
             }
             else
             {

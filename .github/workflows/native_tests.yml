@@ -13,9 +13,10 @@ jobs:
   linux:
     name: Linux Release
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
@@ -61,6 +62,7 @@ jobs:
   windows:
     name: Windows Release
     runs-on: windows-2025-vs2026
+    timeout-minutes: 45
     env:
       VCPKG_DEFAULT_TRIPLET: x64-windows-static
       VCPKG_CRT_LINKAGE: static
@@ -70,12 +72,12 @@ jobs:
       AMT_NATIVE_TEST_RUNTIME_DIR: ${{ github.workspace }}\native-test-runtime\exe_files
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
       - name: Cache vcpkg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             vcpkg
@@ -90,7 +92,7 @@ jobs:
         run: |
           if not exist vcpkg git clone https://github.com/microsoft/vcpkg vcpkg
           call vcpkg\bootstrap-vcpkg.bat
-          vcpkg\vcpkg install zlib:x64-windows-static libjpeg-turbo:x64-windows-static
+          vcpkg\vcpkg install zlib:x64-windows-static libjpeg-turbo[turbojpeg]:x64-windows-static
           if not exist deps mkdir deps
           curl.exe -fL --retry 3 --retry-delay 10 -o deps\ffmpeg.7z "%FFMPEG_URL%"
           curl.exe -fL --retry 3 --retry-delay 10 -o deps\deplib.7z "%DEPLIB_URL%"
@@ -123,31 +125,35 @@ jobs:
   csharp_offline:
     name: C# Offline
     runs-on: ubuntu-latest
-    env:
-      SEVENZIP_VER: 26.02
-      SEVENZIP_PKG: 7z2602
-      SEVENZIP_ARCHIVE_SHA256: 41aaba7b1235304ab5aa0624530c67ae829496cd29e875925271efdccc28c03e
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
       - name: Set up release 7-Zip
         run: |
+          source scripts/test-7zip.conf
           archive="${RUNNER_TEMP}/${SEVENZIP_PKG}-linux-x64.tar.xz"
           destination="${GITHUB_WORKSPACE}/../build/exe_files/7z"
           curl -fL --retry 3 --retry-delay 10 \
             "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_VER}/${SEVENZIP_PKG}-linux-x64.tar.xz" \
             -o "${archive}"
-          printf '%s  %s\n' "${SEVENZIP_ARCHIVE_SHA256}" "${archive}" | sha256sum -c -
+          printf '%s  %s\n' "${SEVENZIP_LINUX_SHA256}" "${archive}" | sha256sum -c -
           mkdir -p "${destination}"
           tar -xf "${archive}" -C "${destination}" 7zzs License.txt
           chmod 755 "${destination}/7zzs"
       - name: Restore and run offline tests
         run: |
           dotnet restore AmatsukazeServerTest/AmatsukazeServerTest.csproj
-          dotnet test AmatsukazeServerTest/AmatsukazeServerTest.csproj --no-restore --filter "Category!=Network"
+          dotnet test AmatsukazeServerTest/AmatsukazeServerTest.csproj --no-restore --filter "Category!=Network" \
+            --blame-hang-timeout 5m --logger "trx;LogFileName=offline.trx" --results-directory csharp-test-results
+      - name: Save C# test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: csharp-offline-results
+          path: csharp-test-results

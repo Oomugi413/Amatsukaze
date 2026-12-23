@@ -1,0 +1,244 @@
+@page "/filter-adjust/{QueueItemId:int}"
+@using Amatsukaze.Shared
+@using System.Globalization
+@using System.Text.Json.Nodes
+@using System.Threading
+@inject IAmatsukazeApi Api
+@inject HttpClient Http
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>フィルタ調整</PageTitle>
+@* 画面全体: 上の操作バー、左の映像、右のフィルタ設定。カット調整と同じく画面の高さに収める *@
+<div class="fa-page" tabindex="0" @onkeydown="OnKeyDown">
+    <header class="fa-toolbar">
+        <div class="fa-title">
+            <span class="fa-title-main">フィルタ調整</span>
+            @if (!string.IsNullOrEmpty(_sourceName))
+            {
+                <span class="fa-title-file" title="@_sourceName">@_sourceName</span>
+            }
+        </div>
+        @* 表示の切り替えは押しボタンの組で並べ、今の状態がひと目で分かるようにする *@
+        <div class="fa-segment" role="group" aria-label="表示">
+            @foreach (var (value, label) in ViewChoices)
+            {
+                <button type="button" class="@(_view == value ? "is-active" : "")" aria-pressed="@(_view == value)"
+                        disabled="@(!CanOperate)" @onclick="() => SetViewAsync(value)">@label</button>
+            }
+        </div>
+        <div class="fa-segment" role="group" aria-label="拡大">
+            <button type="button" @ref="_fitButton" disabled="@(!CanOperate)">全体</button>
+            <button type="button" @ref="_actualSizeButton" disabled="@(!CanOperate)">等倍</button>
+        </div>
+        <output class="fa-zoom" aria-label="拡大率" @ref="_zoomLabel"></output>
+        <div class="fa-segment" role="group" aria-label="転送">
+            <button type="button" class="@(_quality == "yuv" ? "is-active" : "")" aria-pressed="@(_quality == "yuv")"
+                    disabled="@(!CanOperate)" @onclick="@(() => SetQualityAsync("yuv"))" title="劣化なしで転送します(既定)">可逆</button>
+            <button type="button" class="@(_quality == "jpeg" ? "is-active" : "")" aria-pressed="@(_quality == "jpeg")"
+                    disabled="@(!CanOperate)" @onclick="@(() => SetQualityAsync("jpeg"))" title="回線が細い場合に使います。細かな差は見えにくくなります">JPEG</button>
+        </div>
+        @if (!IsEncoder)
+        {
+            <label class="fa-switch" title="KFMの間引きで残るフレームだけをコマ送りします">
+                <input type="checkbox" @bind="_decimate" @bind:after="RefreshAsync" disabled="@(!CanOperate)" />
+                <span>間引き後で送る</span>
+            </label>
+        }
+        @* 試験はrole=statusの文言で同期するため、エラーは別の要素に出す *@
+        <div class="fa-status">
+            @if (_busy) { <span class="fa-spinner" aria-hidden="true"></span> }
+            <span class="fa-status-message" role="status" aria-live="polite" title="@_status">@_status</span>
+            @if (_error != null && _profile != null)
+            {
+                <span class="fa-status-error" role="alert" title="@_error">@_error</span>
+            }
+        </div>
+    </header>
+
+    @* canvasは初回の描画からDOMに置く必要があるため、読み込み中も枠は出したまま上に重ねて知らせる *@
+    <div class="fa-main">
+        <section class="fa-stage">
+            <div class="fa-images @(_displayedView == "compare" ? "is-compare" : "") @(FrameKept == false && _displayedView != "before" ? "is-dropped" : "")"
+                 @ref="_viewport" tabindex="0" aria-label="映像プレビュー">
+                <div class="fa-image-layer" @ref="_imageLayer">
+                    <canvas @ref="_afterCanvas" hidden="@(_displayedView == "before")"></canvas>
+                    <canvas @ref="_beforeCanvas" hidden="@(_displayedView == "after")"></canvas>
+                </div>
+                <div class="fa-divider" @ref="_divider" aria-hidden="true"></div>
+                <span class="fa-badge" hidden="@(_displayedView == "after")">フィルタ前</span>
+                <span class="fa-badge fa-badge-after" hidden="@(_displayedView == "before")">フィルタ後</span>
+                @if (FrameKept == false && _displayedView != "before")
+                {
+                    <div class="fa-badge fa-badge-drop">間引かれるフレーム</div>
+                }
+                @if (_fetchingFrame)
+                {
+                    <span class="fa-badge fa-badge-fetching" aria-hidden="true">取得中</span>
+                }
+                @if (ShowPreviousSettingsWarning)
+                {
+                    <div class="fa-preview-warning" aria-live="polite">この画像は今の設定の結果ではありません</div>
+                }
+                @if (_profile == null)
+                {
+                    <div class="fa-overlay">
+                        <div class="fa-overlay-box @(_error != null ? "is-error" : "")">@(_error ?? "読み込み中…")</div>
+                    </div>
+                }
+                else if (_expired)
+                {
+                    <div class="fa-overlay">
+                        <div class="fa-overlay-box">
+                            <div>セッションが終了しました</div>
+                            <div class="fa-muted">無操作で5分経つと終了します。</div>
+                            <button type="button" class="fa-btn fa-btn-primary" @onclick="ReopenAsync">開き直す</button>
+                        </div>
+                    </div>
+                }
+            </div>
+
+            <div class="fa-transport">
+                @if (IsEncoder)
+                {
+                    @* 最大値の変更でブラウザーが丸めた値を引き継がず、新しい範囲に現在時刻を設定する。 *@
+                    <input @key="EncoderSeekMax" class="fa-seek" type="range" min="0" max="@EncoderSeekMax" step="any"
+                           value="@EncoderSeekValue" @oninput='e => SeekEncoderAsync(e, "drag")' @onchange='e => SeekEncoderAsync(e, "commit")'
+                           disabled="@(!CanOperate || _encoderDurationSeconds is not > 0)" aria-label="シーク" />
+                }
+                else
+                {
+                    <input class="fa-seek" type="range" min="0" max="@MaxFrame" value="@_position"
+                           @oninput="SeekAsync" disabled="@(!CanOperate)" aria-label="シーク" />
+                }
+                <div class="fa-transport-row">
+                    <button type="button" class="fa-btn fa-btn-step" @onclick="() => StepAsync(-1)"
+                            disabled="@(!CanStep(-1))" title="前のコマ (←)" aria-label="前のコマ">&#x25C0;</button>
+                    @if (IsEncoder)
+                    {
+                        <input class="fa-time-input" type="text" @bind:get="EncoderTimeText" @bind:set="SeekEncoderTimeAsync"
+                               disabled="@(!CanOperate)" aria-label="現在時刻" />
+                        @if (_encoderDurationSeconds is double length)
+                        {
+                            <span class="fa-muted">/ @FormatTime(length)</span>
+                        }
+                    }
+                    else
+                    {
+                        <input class="fa-frame-input" type="number" min="0" max="@MaxFrame" value="@_position"
+                               @onchange="SeekAsync" disabled="@(!CanOperate)" aria-label="フレーム番号" />
+                        <span class="fa-muted">/ @MaxFrame</span>
+                    }
+                    <button type="button" class="fa-btn fa-btn-step" @onclick="() => StepAsync(1)"
+                            disabled="@(!CanStep(1))" title="次のコマ (→)" aria-label="次のコマ">&#x25B6;</button>
+                    @if (!IsEncoder)
+                    {
+                        <span class="fa-chip" title="先頭からの時間">@(TimeSpan.FromSeconds(_fps > 0 ? _position / _fps : 0).ToString(@"h\:mm\:ss\.fff", CultureInfo.InvariantCulture))</span>
+                        <span class="fa-chip">@FpsLabel</span>
+                    }
+                    @if (!string.IsNullOrEmpty(FrameTypeLabel))
+                    {
+                        <span class="fa-chip fa-chip-accent" title="KFMの判定した画種と、60fps単位の表示の長さ">@FrameTypeLabel</span>
+                    }
+                    @if (DecimateInfoMissing)
+                    {
+                        <span class="fa-chip fa-chip-warn" title="古いKFMなどで間引きの情報がないため、間引きなしで表示しています">間引き情報なし</span>
+                    }
+                    <span class="fa-spacer"></span>
+                    <details class="fa-popover">
+                        <summary class="fa-btn">拡大範囲</summary>
+                        <div class="fa-popover-body">
+                            <p class="fa-muted">フィルタ前後で同じ範囲を切り出します。開始位置と寸法は偶数です。</p>
+                            <label class="fa-switch"><input type="checkbox" @bind="_cropEnabled" /><span>範囲を指定</span></label>
+                            <div class="fa-crop-grid">
+                                <label>X<input type="number" min="0" step="2" @bind="_cropX" /></label>
+                                <label>Y<input type="number" min="0" step="2" @bind="_cropY" /></label>
+                                <label>幅<input type="number" min="2" step="2" @bind="_cropWidth" /></label>
+                                <label>高さ<input type="number" min="2" step="2" @bind="_cropHeight" /></label>
+                            </div>
+                            <button type="button" class="fa-btn fa-btn-primary" @onclick="RefreshAsync" disabled="@(!CanOperate)">適用</button>
+                        </div>
+                    </details>
+                </div>
+            </div>
+
+            @* 注意文。サーバーのnoticesと、画面側で分かる注意をまとめて出す *@
+            <div class="fa-notices">
+                @foreach (var notice in _notices)
+                {
+                    <div class="fa-notice">@notice</div>
+                }
+                @if (CustomReplaced)
+                {
+                    <div class="fa-notice">このプロファイルはカスタムフィルタのため、プレビューでは「フィルタなし」で開いています。種類を選び直さずに「プロファイルへ保存」すると、カスタムフィルタの指定は残します。</div>
+                }
+                @if (!IsEncoder)
+                {
+                    <div class="fa-notice is-info">プレビューは近似です。KFMの判定は本番の多パス処理と異なる場合があります。</div>
+                }
+            </div>
+
+            <details class="fa-log" @ontoggle="LoadLogsAsync">
+                <summary>エンジンのログ</summary>
+                <div class="fa-log-actions">
+                    <button type="button" class="fa-btn" @onclick="LoadLogsAsync" disabled="@(_sessionId == null)">更新</button>
+                </div>
+                <pre>@string.Join("\n", _logs)</pre>
+            </details>
+        </section>
+
+        <aside class="fa-side">
+            <div class="fa-side-head">
+                <label for="fa-filter-kind">フィルタ設定</label>
+                <select id="fa-filter-kind" value="@FilterKind" @onchange="KindChangedAsync" disabled="@(_expired || _saving)">
+                    <option value="None">フィルタなし</option>
+                    <option value="Setting">AviSynthフィルタ</option>
+                    <option value="QSVEncFilter">QSVEncフィルタ</option>
+                    <option value="NVEncFilter">NVEncフィルタ</option>
+                    <option value="VCEEncFilter">VCEEncフィルタ</option>
+                </select>
+            </div>
+            <div class="fa-side-body">
+                @if (_profile == null)
+                {
+                    <div class="fa-muted fa-side-empty">設定を読み込んでいます…</div>
+                }
+                else
+                {
+                    @if (FilterKind == "None")
+                    {
+                        <div class="fa-muted fa-side-empty">フィルタをかけずに表示しています。上で種類を選ぶと設定欄が出ます。</div>
+                    }
+                    <fieldset disabled="@(_expired || _saving)">
+                        <table class="fa-settings"><FilterSettingsEditor Profile="_profile" Options="_options" Changed="SettingsChangedAsync" /></table>
+                    </fieldset>
+                }
+            </div>
+            @* 保存は右列の下に固定し、設定欄を長くスクロールしても届くようにする *@
+            <div class="fa-side-foot">
+                <div class="fa-save-target">
+                    <label for="fa-save-target">上書き先</label>
+                    <select id="fa-save-target" @bind="_saveTarget" disabled="@(!Ready || _saving || _profileNames.Length == 0)">
+                        <option value="">選択してください</option>
+                        @foreach (var name in _profileNames)
+                        {
+                            <option value="@name">@name</option>
+                        }
+                    </select>
+                </div>
+                @if (_profileListError != null)
+                {
+                    <div class="fa-status-error" role="alert">@_profileListError</div>
+                }
+                <button type="button" class="fa-btn fa-btn-primary" @onclick="() => SaveAsync(false)"
+                        disabled="@(!CanOverwrite)" title="選んだプロファイルのフィルタ設定を上書きします">プロファイルへ保存</button>
+                <div class="fa-save-as">
+                    <input aria-label="別名のプロファイル名" placeholder="新しいプロファイル名"
+                           @bind="_saveName" @bind:event="oninput" disabled="@(_saving)" />
+                    <button type="button" class="fa-btn" @onclick="() => SaveAsync(true)"
+                            disabled="@(!Ready || _saving || string.IsNullOrWhiteSpace(_saveName))">別名で保存</button>
+                </div>
+            </div>
+        </aside>
+    </div>
+</div>

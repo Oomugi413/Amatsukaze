@@ -378,7 +378,8 @@ else
                 <button class="queue-menu-item" @onclick='(() => ExecuteSelectedAsync(ChangeItemType.RemoveItem, "削除"))' disabled="@(!_hasSelection)">削除</button>
                 <button class="queue-menu-item" @onclick='(() => ExecuteSelectedAsync(ChangeItemType.ForceStart, "強制実行"))' disabled="@(!_hasSelection)">強制実行</button>
                 <button class="queue-menu-item" @onclick="(() => OpenLogoAnalyzeSelectedAsync())" disabled="@(!_hasSelection)">ロゴ解析</button>
-                <button class="queue-menu-item" @onclick="OpenTrimAdjustSelected" disabled="@(!CanTrimAdjustSelected)">カット調整</button>
+                <button class="queue-menu-item" @onclick="OpenTrimAdjustSelected" disabled="@(SelectedAdjustItem?.CanTrimAdjust != true)">カット調整</button>
+                <button class="queue-menu-item" @onclick="OpenFilterAdjustSelected" disabled="@(SelectedAdjustItem?.CanFilterAdjust != true)">フィルタ調整</button>
                 <button class="queue-menu-item" @onclick="ClearSucceededAsync">成功済みをクリア</button>
             </div>
         }
@@ -479,6 +480,10 @@ else
                     }
                 </select>
             </div>
+            @if (_addMode == ProcMode.FilterAdjust)
+            {
+                <div>TS解析後、一時ファイルを残してフィルタ調整画面を開きます。</div>
+            }
             <div style="margin-top: 1rem;">
                 <button class="btn btn-primary" @onclick="SubmitAddQueueAsync" disabled="@_adding">Add</button>
                 <button class="btn btn-secondary" style="margin-left: 0.5rem;" @onclick="CloseAddDialog" disabled="@_adding">Cancel</button>
@@ -1657,6 +1662,7 @@ else
         target.FileName = source.FileName;
         target.ServiceName = source.ServiceName;
         target.ProfileName = source.ProfileName;
+        target.Mode = source.Mode;
         target.State = source.State;
         target.StateLabel = source.StateLabel;
         target.StateDetailText = source.StateDetailText;
@@ -1671,6 +1677,8 @@ else
         target.ConsoleId = source.ConsoleId;
         target.OutputMask = source.OutputMask;
         target.IsTooSmall = source.IsTooSmall;
+        target.CanTrimAdjust = source.CanTrimAdjust;
+        target.CanFilterAdjust = source.CanFilterAdjust;
     }
 
 
@@ -2003,31 +2011,26 @@ else
         await OpenLogoAnalyzeAsync(item);
     }
 
-    // 選択中アイテムがTrim調整可能かどうか
-    private bool CanTrimAdjustSelected
-    {
-        get
-        {
-            if (_view == null || _selectedIds.Count == 0) return false;
-            var item = _view.Items.FirstOrDefault(x => _selectedIds.Contains(x.Id));
-            return item?.CanTrimAdjust == true;
-        }
-    }
+    private QueueItemView? SelectedAdjustItem => _view?.Items.FirstOrDefault(item => _selectedIds.Contains(item.Id));
 
     private async Task OpenTrimAdjustSelected()
     {
         CloseContextMenu();
-        if (_view == null || _selectedIds.Count == 0)
-        {
-            return;
-        }
-        var item = _view.Items.FirstOrDefault(x => _selectedIds.Contains(x.Id));
-        if (item == null || !item.CanTrimAdjust)
+        var item = SelectedAdjustItem;
+        if (item?.CanTrimAdjust != true)
         {
             return;
         }
         // 新しいタブでTrim調整ページを開く
         await JS.InvokeVoidAsync("open", $"/trim-adjust/{item.Id}", "_blank");
+    }
+
+    private async Task OpenFilterAdjustSelected()
+    {
+        CloseContextMenu();
+        var item = SelectedAdjustItem;
+        if (item?.CanFilterAdjust != true) return;
+        await JS.InvokeVoidAsync("open", $"/filter-adjust/{item.Id}", "_blank");
     }
 
     private async Task ClearSucceededAsync()

@@ -448,7 +448,7 @@ namespace Amatsukaze.Server
                 EncodeStartDate = start,
                 EncodeFinishDate = finish,
                 MachineName = Dns.GetHostName(),
-                AudioDiff = new AudioDiff()
+                AudioDiff = json.IsDefined("audiodiff") && json.audiodiff != null ? new AudioDiff()
                 {
                     TotalSrcFrames = (int)json.audiodiff.totalsrcframes,
                     TotalOutFrames = (int)json.audiodiff.totaloutframes,
@@ -457,7 +457,7 @@ namespace Amatsukaze.Server
                     AvgDiff = json.audiodiff.avgdiff,
                     MaxDiff = json.audiodiff.maxdiff,
                     MaxDiffPos = json.audiodiff.maxdiffpos
-                },
+                } : null,
                 Chapter = json.cmanalyze,
                 NicoJK = json.nicojk,
                 TrimAVS = json.trimavs,
@@ -477,7 +477,7 @@ namespace Amatsukaze.Server
         {
             return new CheckLogItem()
             {
-                Type = (mode == ProcMode.DrcsCheck) ? CheckType.DRCS : CheckType.CM,
+                Type = mode.GetCheckLogType(),
                 Success = success,
                 Reason = reason,
                 SrcPath = item.SrcPath,
@@ -501,6 +501,8 @@ namespace Amatsukaze.Server
                     return "エンコード（テスト）";
                 case ProcMode.DrcsCheck:
                     return "DRCSチェック";
+                case ProcMode.FilterAdjust:
+                    return "TS解析";
                 case ProcMode.TrimAdjust:
                 case ProcMode.CMCheck:
                     return "CM解析";
@@ -512,15 +514,22 @@ namespace Amatsukaze.Server
         internal static string GetOutputLogPath(ProcMode mode, string dstPath,
             bool disableLogFile, bool enableCMLogFile)
         {
-            if (mode == ProcMode.DrcsCheck)
+            if (mode == ProcMode.DrcsCheck || mode == ProcMode.FilterAdjust)
             {
                 return null;
             }
-            if ((mode == ProcMode.CMCheck || mode == ProcMode.TrimAdjust))
+            if (mode.HasCmAnalysis())
             {
                 return enableCMLogFile ? dstPath + "-cm.log" : null;
             }
             return disableLogFile ? null : dstPath + "-enc.log";
+        }
+
+        internal static string GetAnalysisCachePath(QueueItem item)
+        {
+            return item.IsBatch || item.Mode == ProcMode.CMCheck || item.Mode == ProcMode.TrimAdjust
+                ? item.SrcPath + ".amt_analysis.dat"
+                : null;
         }
 
         private async Task ReadBytes(PipeStream readPipe, byte[] buf)
@@ -836,7 +845,7 @@ namespace Amatsukaze.Server
             bool enableChapter = !profile.DisableChapter;
             bool enableDelogo = !profile.NoDelogo;
             bool enableLogoForChapter = enableChapter && !profile.NoLogoInCM;
-            if (item.Mode != ProcMode.DrcsCheck && (enableLogoForChapter || enableDelogo))
+            if (item.Mode != ProcMode.DrcsCheck && item.Mode != ProcMode.FilterAdjust && (enableLogoForChapter || enableDelogo))
             {
                 var logofiles = serviceSetting.LogoSettings
                     .Where(s => s.CanUse(item.TsTime))
@@ -1013,14 +1022,16 @@ namespace Amatsukaze.Server
                         Util.AddLog(Id, "一時ファイル再利用用フォルダが見つからないため通常処理を実行します: " + item.ResumeDir, null);
                     }
                 }
+                string analysisCachePath = GetAnalysisCachePath(item);
 
                 string args = server.MakeAmatsukazeArgs(
                     item.Mode, profile,
                     server.AppData_.setting, workPath,
                     isMp4,
                     srcpath, srcpathOrg, localdst + ext, json, item.StreamFormat,
-                    item.ServiceId, logopaths, ignoreNoLogo, jlscmd, jlsopt, ceopt, trimavs, divfile, resumeDir, server.GetBatDirectoryPath(),
-                    pipes?.InHandle, pipes?.OutHandle, Id);
+                    item.ServiceId, logopaths, ignoreNoLogo, jlscmd, jlsopt, ceopt, trimavs, divfile, resumeDir, analysisCachePath, server.GetBatDirectoryPath(),
+                    pipes?.InHandle, pipes?.OutHandle, Id, item.EITStartTime,
+                    EncodeServer.GetNicoJKAltMode(profile, item.Genre), item.EventName);
                 string exename = server.AppData_.setting.AmatsukazePath;
 
                 int outputMask = profile.OutputMask;

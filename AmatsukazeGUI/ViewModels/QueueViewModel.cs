@@ -269,9 +269,10 @@ namespace Amatsukaze.ViewModels
                 var item = (DisplayQueueItem)sender;
                 if (trimAdjustStates.TryGetValue(item.Model.Id, out var previous) &&
                     previous != QueueState.Complete && item.Model.State == QueueState.Complete &&
-                    item.Model.Mode == ProcMode.TrimAdjust)
+                    (item.Model.Mode == ProcMode.TrimAdjust || item.Model.Mode == ProcMode.FilterAdjust))
                 {
-                    TryOpenWebTrimAdjust(item.Model.Id);
+                    if (item.Model.Mode == ProcMode.FilterAdjust) TryOpenWebPage($"/filter-adjust/{item.Model.Id}");
+                    else TryOpenWebTrimAdjust(item.Model.Id);
                 }
                 trimAdjustStates[item.Model.Id] = item.Model.State;
                 ItemStateUpdated();
@@ -752,12 +753,18 @@ namespace Amatsukaze.ViewModels
         }
         #endregion
 
-        private static bool CanOpenTrimAdjust(DisplayQueueItem item)
+        public ListenerCommand<IEnumerable> OpenFilterAdjustCommand => new ListenerCommand<IEnumerable>(OpenFilterAdjust);
+
+        private void OpenFilterAdjust(IEnumerable selectedItems)
         {
-            return item != null &&
-                item.Model != null &&
-                (item.Model.Mode == ProcMode.Batch || item.Model.Mode == ProcMode.AutoBatch || (item.Model.Mode == ProcMode.CMCheck || item.Model.Mode == ProcMode.TrimAdjust)) &&
-                item.Model.State == QueueState.Complete;
+            var item = selectedItems?.OfType<DisplayQueueItem>().FirstOrDefault();
+            if (item?.CanOpenFilterAdjust != true)
+            {
+                MessageBox.Show("フィルタ調整はエンコード、CM解析、またはTS解析が完了したアイテムで使用できます");
+                return;
+            }
+            if (!TryOpenWebPage($"/filter-adjust/{item.Model.Id}"))
+                MessageBox.Show("フィルタ調整画面の起動に失敗しました");
         }
 
         #region OpenTrimAdjustCommand
@@ -778,7 +785,7 @@ namespace Amatsukaze.ViewModels
         public void OpenTrimAdjust(IEnumerable selectedItems)
         {
             var item = selectedItems?.OfType<DisplayQueueItem>().FirstOrDefault();
-            if (!CanOpenTrimAdjust(item))
+            if (item?.CanOpenTrimAdjust != true)
             {
                 MessageBox.Show("カット調整はエンコードまたはCM解析が完了したアイテムでのみ使用できます");
                 return;
@@ -1083,10 +1090,10 @@ namespace Amatsukaze.ViewModels
                 return;
             }
 
-            // CM解析のみの実行
-            if ((item.Model.Mode == ProcMode.CMCheck || item.Model.Mode == ProcMode.TrimAdjust))
+            // 解析のみの実行には出力ファイルがない。
+            if (item.Model.Mode.IsAnalysisOnly())
             {
-                MessageBox.Show("CM解析のみの実行です。出力ファイルはありません。");
+                MessageBox.Show("解析のみの実行です。出力ファイルはありません。");
                 return;
             }
             

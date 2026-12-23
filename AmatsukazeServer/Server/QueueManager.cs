@@ -291,7 +291,7 @@ namespace Amatsukaze.Server
             return waits;
         }
 
-        private bool CheckProfile(QueueItem item, List<Task> waits)
+        private bool CheckProfile(QueueItem item)
         {
             if (item.Profile != server.PendingProfile)
             {
@@ -318,12 +318,6 @@ namespace Amatsukaze.Server
                 item.Priority = itemPriority;
             }
 
-            waits?.Add(ClientQueueUpdate(new QueueUpdate()
-            {
-                Type = UpdateType.Remove,
-                Item = item
-            }));
-
             return true;
         }
 
@@ -336,6 +330,7 @@ namespace Amatsukaze.Server
             if (item.State == QueueState.LogoPending || item.State == QueueState.Queue)
             {
                 var prevState = item.State;
+                var prevProfile = item.Profile;
                 if(item.Mode == ProcMode.DrcsCheck)
                 {
                     // DRCSチェックはプロファイルを必要としないので即開始
@@ -347,7 +342,7 @@ namespace Amatsukaze.Server
                         server.ScheduleQueueItem(item);
                     }
                 }
-                else if (CheckProfile(item, waits))
+                else if (CheckProfile(item))
                 {
                     var map = server.ServiceMap;
                     if (item.ServiceId == -1)
@@ -360,7 +355,8 @@ namespace Amatsukaze.Server
                         item.FailReason = "このTSのチャンネル設定がありません（追加し直してください）";
                         item.Reset();
                     }
-                    else if (!server.AppData_.setting.LogoPendAsError // ロゴ設定をエラー扱いする場合はここでチェックせず、実際に処理してエラーを発生させる
+                    else if (item.Mode != ProcMode.FilterAdjust &&
+                        !server.AppData_.setting.LogoPendAsError // ロゴ設定をエラー扱いする場合はここでチェックせず、実際に処理してエラーを発生させる
                         && (((!item.Profile.DisableChapter && !item.Profile.NoLogoInCM) || !item.Profile.NoDelogo) &&
                         map[item.ServiceId].LogoSettings.Any(s => s.CanUse(item.TsTime)) == false))
                     {
@@ -381,6 +377,11 @@ namespace Amatsukaze.Server
                             server.ScheduleQueueItem(item);
                         }
                     }
+                }
+                // ロゴ待ちが続くときも、決まったプロファイルをキューに通知する。
+                if (prevState == item.State && prevProfile != item.Profile)
+                {
+                    waits?.Add(NotifyQueueItemUpdate(item));
                 }
                 return prevState != item.State;
             }
@@ -706,17 +707,21 @@ namespace Amatsukaze.Server
             }
 
             if (req.Mode != ProcMode.AutoBatch)
-            {
-                // 最後に使った設定を記憶しておく
-                server.LastUsedProfile = req.Outputs[0].Profile;
-                server.AddOutPathHistory(req.Outputs[0].DstPath);
-                server.LastAddQueueBat = req.AddQueueBat;
-                waits.Add(server.RequestUIState());
-            }
+                waits.Add(RememberQueueAddition(req));
 
             waits.Add(server.RequestFreeSpace());
 
             await Task.WhenAll(waits);
+        }
+
+        internal Task RememberQueueAddition(AddQueueRequest req)
+        {
+            // フィルタ調整は出力しないが、最後に使ったプロファイルは記憶する。
+            server.LastUsedProfile = req.Outputs[0].Profile;
+            if (req.Mode != ProcMode.FilterAdjust)
+                server.AddOutPathHistory(req.Outputs[0].DstPath);
+            server.LastAddQueueBat = req.AddQueueBat;
+            return server.RequestUIState();
         }
 
         public void CancelAddQueue()
@@ -789,7 +794,7 @@ namespace Amatsukaze.Server
         }
 
         // バッチ処理後に succeeded / failed へ移動された入力ファイルを元の場所へ戻す
-        private void RestoreMovedInputFiles(QueueItem item, bool preserveExistingTrim)
+        private void RestoreMovedInputFiles(QueueItem item, bool preserveExistingInput)
         {
             if (!item.IsBatch || (item.State != QueueState.Failed && item.State != QueueState.Complete))
             {
@@ -808,19 +813,34 @@ namespace Amatsukaze.Server
 
             var dirPath = Path.GetDirectoryName(item.SrcPath);
             var movedDir = item.State == QueueState.Failed ? ServerSupport.FAIL_DIR : ServerSupport.SUCCESS_DIR;
-            var movedPath = Path.Combine(dirPath, movedDir, Path.GetFileName(item.SrcPath));
-            if (!File.Exists(movedPath))
+            var inputName = Path.GetFileName(item.SrcPath);
+            var movedPath = Path.Combine(dirPath, movedDir, inputName);
+            if ((preserveExistingInput && File.Exists(item.SrcPath)) || !File.Exists(movedPath))
             {
                 return;
             }
 
-            var trimPath = item.SrcPath + ".trim.avs";
+            var trimName = inputName + ".trim.avs";
+            var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             foreach (var moveItem in ServerSupport.GetMoveList(movedPath, dirPath, true))
             {
-                // カット調整で保存したTrim指定ファイルは、移動先にある古い内容で上書きしない
-                if (preserveExistingTrim && moveItem.DstPath == trimPath && File.Exists(trimPath))
+                if (preserveExistingInput)
                 {
-                    continue;
+                    var destinationName = Path.GetFileName(moveItem.DstPath);
+                    // 復元先を確認した後に録画やTrimが作られても上書きしない。
+                    if (string.Equals(destinationName, inputName, pathComparison))
+                    {
+                        File.Move(moveItem.SrcPath, moveItem.DstPath);
+                        continue;
+                    }
+                    if (string.Equals(destinationName, trimName, pathComparison))
+                    {
+                        if (!File.Exists(moveItem.DstPath))
+                        {
+                            File.Move(moveItem.SrcPath, moveItem.DstPath);
+                        }
+                        continue;
+                    }
                 }
                 ServerSupport.MoveFile(moveItem.SrcPath, moveItem.DstPath);
             }
@@ -847,7 +867,7 @@ namespace Amatsukaze.Server
                 {
                     throw new InvalidOperationException("完了していないキューアイテムは再投入できません");
                 }
-                if ((sourceItem.Mode != ProcMode.CMCheck && sourceItem.Mode != ProcMode.TrimAdjust) && !sourceItem.IsBatch)
+                if (!sourceItem.Mode.IsAnalysisOnly() && !sourceItem.IsBatch)
                 {
                     throw new InvalidOperationException("CM解析またはエンコード済みのキューアイテムだけ再投入できます");
                 }
@@ -864,7 +884,7 @@ namespace Amatsukaze.Server
                 {
                     try
                     {
-                        RestoreMovedInputFiles(sourceItem, true);
+                        RestoreMovedInputFiles(sourceItem, preserveExistingInput: true);
                     }
                     catch (Exception e)
                     {
@@ -1190,7 +1210,7 @@ namespace Amatsukaze.Server
 
                 try
                 {
-                    RestoreMovedInputFiles(target, false);
+                    RestoreMovedInputFiles(target, preserveExistingInput: false);
                 }
                 catch (Exception e)
                 {

@@ -921,6 +921,13 @@
                                 <Setter Property="Background" Value="{DynamicResource AMT.StateCompleteBackgroundBrush}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource AMT.StateCompleteForegroundBrush}"/>
                             </DataTrigger>
+                            <!-- 完了時の背景色だけを処理内容に応じて上書きする -->
+                            <DataTrigger Binding="{Binding IsCheckComplete}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource AMT.StateCheckCompleteBackgroundBrush}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsCmAnalysisComplete}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource AMT.StateCmAnalysisCompleteBackgroundBrush}"/>
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding IsEncoding}" Value="True">
                                 <Setter Property="Background" Value="{DynamicResource AMT.StateEncodingBackgroundBrush}"/>
                                 <Setter Property="Foreground" Value="{DynamicResource AMT.StateEncodingForegroundBrush}"/>
@@ -1007,7 +1014,12 @@
                             ToolTip="並列数制限やリソース制限を無視して強制的に実行します" />
                         <Separator />
                         <MenuItem Header="カット調整" Style="{StaticResource MenuForSelectedItems}"
+                            IsEnabled="{Binding ElementName=QueueList, Path=SelectedItem.CanOpenTrimAdjust, FallbackValue=False}"
                             Command="{Binding OpenTrimAdjustCommand}"
+                            CommandParameter="{Binding SelectedItems, ElementName=QueueList}"/>
+                        <MenuItem Header="フィルタ調整" Style="{StaticResource MenuForSelectedItems}"
+                            IsEnabled="{Binding ElementName=QueueList, Path=SelectedItem.CanOpenFilterAdjust, FallbackValue=False}"
+                            Command="{Binding OpenFilterAdjustCommand}"
                             CommandParameter="{Binding SelectedItems, ElementName=QueueList}"/>
                         <Separator />
                         <MenuItem Header="{Binding RemoveCompletedHeader, Mode=OneWay}"

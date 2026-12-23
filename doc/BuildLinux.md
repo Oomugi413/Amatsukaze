@@ -32,6 +32,7 @@ dotnet workload install wasm-tools --skip-manifest-update
 - AmatsuakzeServer, AmatsuakzeServerCLI, AmatsuakzeAddTask のビルド (C# dotnet)
 - WebUI静的ファイルの公開と配置 (`exe_files/wwwroot`)
 - インストール先への実行ファイルの配置
+- nicojk_assの配置 (`exe_files/nicojk_ass`)。ビルドではダウンロードしない。隣のnicojk_assのリポジトリで作ったexe(`../nicojk_ass/dist/nicojk_ass`。環境変数`NICOJK_ASS_EXE`で変えられる)があればコピーする。配布アーカイブには、CI(`build_packages.yml`)がリリースから取り込む
 - GTK 4/PyGObject版Linux GUIの構文検査・単体テストと配置 (`exe_files/AmatsukazeLinuxGUI`)
 
 ```bash

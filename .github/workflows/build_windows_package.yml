@@ -23,15 +23,16 @@ jobs:
       JOINLOGO_URL: https://github.com/yobibi/join_logo_scp/releases/download/v5.1.1/join_logo_scp_51_1.zip
       AVSCUDA_URL: https://github.com/rigaya/AviSynthCUDAFilters/releases/download/0.7.5/AviSynthCUDAFilters_Release_0.7.5.zip
       LSMASH_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20250907-045307/lsmash_20200404.7z
-      X264_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20261107-110922/x264_3223_x64.zip
-      X265_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20261107-110922/x265_4.3%2B96_x64.zip
-      SVT_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20261107-110922/SvtAv1EncApp_4.3.0_x64_clang.zip
+      X264_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20261219-103111/x264_3223_x64.zip
+      X265_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20261219-103111/x265_4.4%2B19_x64.zip
+      SVT_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20261219-103111/SvtAv1EncApp_4.3.0_x64_clang.zip
       X262_URL: https://github.com/rigaya/AutoBuildForAviUtlPlugins/releases/download/auto-build-20250907-045307/x262_20260901.zip
       NNEDI3_URL: https://github.com/rigaya/NNEDI3/releases/download/0.00/nnedi3_0.00_x64.zip
       BASE_PKG_URL: https://github.com/rigaya/Amatsukaze/releases/download/1.0.9.0/AmatsukazeBasePkg_20260902.7z
+      HWENC_VPP_PREVIEW_CLI_URL: https://github.com/rigaya/HWEncVppPreview/releases/download/0.02/HWEncVppPreviewCLI_0.02_win-x64.zip
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: true
           fetch-depth: 0
@@ -64,7 +65,7 @@ jobs:
           del roots.sst
 
       - name: Cache vcpkg
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             vcpkg
@@ -81,27 +82,28 @@ jobs:
           if not exist vcpkg (
             git clone https://github.com/microsoft/vcpkg vcpkg
           )
-          call vcpkg\\bootstrap-vcpkg.bat
-          set VCPKG_ROOT=%CD%\\vcpkg
-          vcpkg\\vcpkg install zlib:x64-windows-static libjpeg-turbo:x64-windows-static
-          echo VCPKG_ROOT=%CD%\\vcpkg>> %GITHUB_ENV%
+          call vcpkg\bootstrap-vcpkg.bat
+          set VCPKG_ROOT=%CD%\vcpkg
+          vcpkg\vcpkg install zlib:x64-windows-static libjpeg-turbo[turbojpeg]:x64-windows-static
+          echo VCPKG_ROOT=%CD%\vcpkg>> %GITHUB_ENV%
 
       - name: Download dependencies
         shell: cmd
         run: |
           cd /d %GITHUB_WORKSPACE%
           if not exist deps mkdir deps
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\ffmpeg.7z "%FFMPEG_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\deplib.7z "%DEPLIB_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\join_logo.zip "%JOINLOGO_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\avscuda.zip "%AVSCUDA_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\lsmash.7z "%LSMASH_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\x264.zip "%X264_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\x265.zip "%X265_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\svt.zip "%SVT_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\x262.zip "%X262_URL%"
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\nnedi3.zip "%NNEDI3_URL%"
-          git clone --depth 1 --branch 0.05 --single-branch https://github.com/rigaya/SCRenamePy.git deps\\screname
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\ffmpeg.7z "%FFMPEG_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\deplib.7z "%DEPLIB_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\join_logo.zip "%JOINLOGO_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\avscuda.zip "%AVSCUDA_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\lsmash.7z "%LSMASH_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\x264.zip "%X264_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\x265.zip "%X265_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\svt.zip "%SVT_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\x262.zip "%X262_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\nnedi3.zip "%NNEDI3_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\hwenc_vpp_preview_cli.zip "%HWENC_VPP_PREVIEW_CLI_URL%"
+          git clone --depth 1 --branch 0.06 --single-branch https://github.com/rigaya/SCRenamePy.git deps\screname
           echo --- deps contents (after Download) ---
           tree /f deps
 
@@ -114,8 +116,8 @@ jobs:
           if not exist ffmpeg_lgpl mkdir ffmpeg_lgpl
           7z x -y -o"%OUT%\ffmpeg_lgpl" "%DEPS%\ffmpeg.7z"
           rem Flatten if 7z has root folder (e.g. ffmpeg_dlls_for_hwenc_20250830) -> expect ffmpeg_lgpl/include, ffmpeg_lgpl/lib
-          if not exist ffmpeg_lgpl\\include (
-            for /d %%d in (ffmpeg_lgpl\\*) do (
+          if not exist ffmpeg_lgpl\include (
+            for /d %%d in (ffmpeg_lgpl\*) do (
               robocopy "%%d" "ffmpeg_lgpl" /E /NFL /NDL /NJH /NJS
               rmdir /s /q "%%d"
               goto :ffmpeg_flatten_done
@@ -126,32 +128,38 @@ jobs:
           tree ffmpeg_lgpl
           if not exist lib mkdir lib
           7z x -y -o"%OUT%\lib" "%DEPS%\deplib.7z"
-          if not exist lib\\x64\\AviSynth.lib (
-            echo Required dependency lib\\x64\\AviSynth.lib was not found after extracting DEPLIB_URL.
-            exit /b 1
-          )
-          if not exist deps\\join_logo mkdir deps\\join_logo
+          if not exist deps\join_logo mkdir deps\join_logo
           7z x -y -o"%DEPS%\join_logo" "%DEPS%\join_logo.zip"
-          if not exist deps\\avscuda mkdir deps\\avscuda
+          if not exist deps\avscuda mkdir deps\avscuda
           7z x -y -o"%DEPS%\avscuda" "%DEPS%\avscuda.zip"
-          if not exist deps\\lsmash mkdir deps\\lsmash
+          if not exist deps\lsmash mkdir deps\lsmash
           7z x -y -o"%DEPS%\lsmash" "%DEPS%\lsmash.7z"
-          if not exist deps\\x264 mkdir deps\\x264
+          if not exist deps\x264 mkdir deps\x264
           7z x -y -o"%DEPS%\x264" "%DEPS%\x264.zip"
-          if not exist deps\\x265 mkdir deps\\x265
+          if not exist deps\x265 mkdir deps\x265
           7z x -y -o"%DEPS%\x265" "%DEPS%\x265.zip"
-          if not exist deps\\svt mkdir deps\\svt
+          if not exist deps\svt mkdir deps\svt
           7z x -y -o"%DEPS%\svt" "%DEPS%\svt.zip"
-          if not exist deps\\x262 mkdir deps\\x262
+          if not exist deps\x262 mkdir deps\x262
           7z x -y -o"%DEPS%\x262" "%DEPS%\x262.zip"
-          if not exist deps\\nnedi3 mkdir deps\\nnedi3
+          if not exist deps\nnedi3 mkdir deps\nnedi3
           7z x -y -o"%DEPS%\nnedi3" "%DEPS%\nnedi3.zip"
           echo --- deps contents (after Extract) ---
           tree /f deps
 
+      # runnerには新しい版のSDK(11など)も入っていて、何もしないとそちらが使われる。
+      # SDK 10を入れ、global.jsonで10.0の最新の機能帯に固定する(WebUIはnet10.0)。
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
       - name: Install .NET WebAssembly build tools
         shell: cmd
         run: |
+          cd /d %GITHUB_WORKSPACE%
+          echo {"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}> global.json
+          dotnet --version
           dotnet workload install wasm-tools --skip-manifest-update
 
       - name: Build (publish.bat)
@@ -171,133 +179,136 @@ jobs:
           )
           if exist package rmdir /s /q package
           mkdir package
-          curl.exe -fL --retry 3 --retry-delay 10 -o deps\\base_pkg.7z "%BASE_PKG_URL%"
+          curl.exe -fL --retry 3 --retry-delay 10 -o deps\base_pkg.7z "%BASE_PKG_URL%"
           7z x -y -o"%GITHUB_WORKSPACE%\package" "%DEPS%\base_pkg.7z"
           rem 旧base packageに含まれる廃止済みツールを除去する
-          if exist package\\exe_files\\BatchHashChecker.exe del /f /q package\\exe_files\\BatchHashChecker.exe
+          if exist package\exe_files\BatchHashChecker.exe del /f /q package\exe_files\BatchHashChecker.exe
 
       - name: Assemble package
         shell: cmd
         run: |
           cd /d %GITHUB_WORKSPACE%
-          if not exist package\\exe_files mkdir package\\exe_files
-          if not exist package\\exe_files\\cmd mkdir package\\exe_files\\cmd
-          if not exist package\\exe_files\\plugins64 mkdir package\\exe_files\\plugins64
+          if not exist package\exe_files mkdir package\exe_files
+          if not exist package\exe_files\cmd mkdir package\exe_files\cmd
+          if not exist package\exe_files\plugins64 mkdir package\exe_files\plugins64
 
           rem build outputs
-          if exist x64\\Release2\\*.dll copy /y x64\\Release2\\*.dll package\\exe_files
-          if exist x64\\Release\\*.dll copy /y x64\\Release\\*.dll package\\exe_files
-          if exist x64\\Release\\*.exe copy /y x64\\Release\\*.exe package\\exe_files
+          if exist x64\Release2\*.dll copy /y x64\Release2\*.dll package\exe_files
+          if exist x64\Release\*.dll copy /y x64\Release\*.dll package\exe_files
+          if exist x64\Release\*.exe copy /y x64\Release\*.exe package\exe_files
           rem 単体テスト用の実行ファイルは配布物から除外する
-          if exist package\\exe_files\\AmatsukazeNativeTests.exe del /f /q package\\exe_files\\AmatsukazeNativeTests.exe
+          if exist package\exe_files\AmatsukazeNativeTests.exe del /f /q package\exe_files\AmatsukazeNativeTests.exe
 
-          if exist publish\\win-x64\\*.exe copy /y publish\\win-x64\\*.exe package\\exe_files
-          if exist publish\\win-x64\\*.dll copy /y publish\\win-x64\\*.dll package\\exe_files
-          if exist publish\\win-x64\\*.dll.config copy /y publish\\win-x64\\*.dll.config package\\exe_files
-          if exist publish\\win-x64\\*.xml copy /y publish\\win-x64\\*.xml package\\exe_files
-          if exist publish\\win-x64\\nicojk_ass.py copy /y publish\\win-x64\\nicojk_ass.py package\\exe_files
+          if exist publish\win-x64\*.exe copy /y publish\win-x64\*.exe package\exe_files
+          if exist publish\win-x64\*.dll copy /y publish\win-x64\*.dll package\exe_files
+          if exist publish\win-x64\*.dll.config copy /y publish\win-x64\*.dll.config package\exe_files
+          if exist publish\win-x64\*.xml copy /y publish\win-x64\*.xml package\exe_files
 
-          rem danmaku2ass.pyは固定コミットから取得する
-          set "DANMAKU2ASS_COMMIT=ced881747670c2eb1c0dbd292c2a567f444b056a"
-          curl.exe -fL --retry 3 --retry-delay 10 -o package\\exe_files\\danmaku2ass.py "https://raw.githubusercontent.com/m13253/danmaku2ass/%DANMAKU2ASS_COMMIT%/danmaku2ass.py"
-          if errorlevel 1 (
-            echo danmaku2ass.pyの取得に失敗しました。
-            exit /b 1
-          )
-          certutil -hashfile package\\exe_files\\danmaku2ass.py SHA256 | findstr /I /C:"899526b7a8f31ab20987bdcebc543f67be9accdcec6120d20f39cfc4efa001cf" >nul
-          if errorlevel 1 (
-            echo danmaku2ass.pyのSHA-256が一致しません。
-            exit /b 1
-          )
-
-          if exist package\\exe_files\\wwwroot rmdir /s /q package\\exe_files\\wwwroot
-          if exist publish\\win-x64\\wwwroot robocopy publish\\win-x64\\wwwroot package\\exe_files\\wwwroot /E /NFL /NDL /NJH /NJS
+          if exist package\exe_files\wwwroot rmdir /s /q package\exe_files\wwwroot
+          if exist publish\win-x64\wwwroot robocopy publish\win-x64\wwwroot package\exe_files\wwwroot /E /NFL /NDL /NJH /NJS
 
           rem ScriptCommandWrapper -> cmd
-          if exist x64\\Release\\ScriptCommandWrapper.exe (
-            copy /y x64\\Release\\ScriptCommandWrapper.exe package\\exe_files\\cmd\\AddTag.exe
-            copy /y x64\\Release\\ScriptCommandWrapper.exe package\\exe_files\\cmd\\CancelItem.exe
-            copy /y x64\\Release\\ScriptCommandWrapper.exe package\\exe_files\\cmd\\GetOutFiles.exe
-            copy /y x64\\Release\\ScriptCommandWrapper.exe package\\exe_files\\cmd\\SetOutDir.exe
-            copy /y x64\\Release\\ScriptCommandWrapper.exe package\\exe_files\\cmd\\SetPriority.exe
+          if exist x64\Release\ScriptCommandWrapper.exe (
+            copy /y x64\Release\ScriptCommandWrapper.exe package\exe_files\cmd\AddTag.exe
+            copy /y x64\Release\ScriptCommandWrapper.exe package\exe_files\cmd\CancelItem.exe
+            copy /y x64\Release\ScriptCommandWrapper.exe package\exe_files\cmd\GetOutFiles.exe
+            copy /y x64\Release\ScriptCommandWrapper.exe package\exe_files\cmd\SetOutDir.exe
+            copy /y x64\Release\ScriptCommandWrapper.exe package\exe_files\cmd\SetPriority.exe
           )
-          if exist package\\exe_files\\ScriptCommandWrapper.exe del /q package\\exe_files\\ScriptCommandWrapper.exe
+          if exist package\exe_files\ScriptCommandWrapper.exe del /q package\exe_files\ScriptCommandWrapper.exe
 
           rem defaults
-          if exist defaults\\avs robocopy defaults\\avs package\\avs /E /NFL /NDL /NJH /NJS
-          if exist defaults\\bat_win robocopy defaults\\bat_win package\\bat /E /NFL /NDL /NJH /NJS
-          if exist defaults\\profile robocopy defaults\\profile package\\profile /E /NFL /NDL /NJH /NJS
-          if exist defaults\\drcs\\drcs_map.txt copy /y defaults\\drcs\\drcs_map.txt package\\exe_files
-          if exist defaults\\exe_files\\ch_sid.txt copy /y defaults\\exe_files\\ch_sid.txt package\\exe_files
-          if exist defaults\\exe_files\\plugins64\\*.avsi copy /y defaults\\exe_files\\plugins64\\*.avsi package\\exe_files\\plugins64
+          if exist defaults\avs robocopy defaults\avs package\avs /E /NFL /NDL /NJH /NJS
+          if exist defaults\bat_win robocopy defaults\bat_win package\bat /E /NFL /NDL /NJH /NJS
+          if exist defaults\profile robocopy defaults\profile package\profile /E /NFL /NDL /NJH /NJS
+          if exist defaults\drcs\drcs_map.txt copy /y defaults\drcs\drcs_map.txt package\exe_files
+          if exist defaults\exe_files\ch_sid.txt copy /y defaults\exe_files\ch_sid.txt package\exe_files
+          if exist defaults\exe_files\plugins64\*.avsi copy /y defaults\exe_files\plugins64\*.avsi package\exe_files\plugins64
 
-          rem SCRenamePy 0.05タグの全ファイル（.gitを除外）
-          if not exist deps\\screname\\SCRename.py (
+          rem SCRenamePy 0.06タグの全ファイル（.gitを除外）
+          if not exist deps\screname\SCRename.py (
             echo SCRenamePyのクローン先が見つかりません。
             exit /b 1
           )
-          if not exist package\\exe_files\\SCRenamePy mkdir package\\exe_files\\SCRenamePy
-          robocopy deps\\screname package\\exe_files\\SCRenamePy /E /XD .git /NFL /NDL /NJH /NJS
+          if not exist package\exe_files\SCRenamePy mkdir package\exe_files\SCRenamePy
+          robocopy deps\screname package\exe_files\SCRenamePy /E /XD .git /NFL /NDL /NJH /NJS
           if errorlevel 8 (
             echo SCRenamePyの配置に失敗しました。
             exit /b 1
           )
-          if not exist package\\exe_files\\SCRenamePy\\SCRename.py (
+          if not exist package\exe_files\SCRenamePy\SCRename.py (
             echo SCRename.pyの配置を確認できません。
             exit /b 1
           )
 
           rem join_logo + JL
-          for /r deps\\join_logo %%f in (join_logo_scp.exe) do copy /y "%%f" package\\exe_files
-          if exist deps\\join_logo\\join_logo_scp\\JL robocopy deps\\join_logo\\join_logo_scp\\JL package\\JL /E /NFL /NDL /NJH /NJS
+          for /r deps\join_logo %%f in (join_logo_scp.exe) do if exist "%%f" copy /y "%%f" package\exe_files
+          if exist deps\join_logo\join_logo_scp\JL robocopy deps\join_logo\join_logo_scp\JL package\JL /E /NFL /NDL /NJH /NJS
 
           rem AviSynthCUDAFilters
-          if exist deps\\avscuda\\plugins64 (
-            robocopy deps\\avscuda\\plugins64 package\\exe_files\\plugins64 /E /NFL /NDL /NJH /NJS
+          if exist deps\avscuda\plugins64 (
+            robocopy deps\avscuda\plugins64 package\exe_files\plugins64 /E /NFL /NDL /NJH /NJS
           ) else (
-            robocopy deps\\avscuda package\\exe_files\\plugins64 /E /NFL /NDL /NJH /NJS
+            robocopy deps\avscuda package\exe_files\plugins64 /E /NFL /NDL /NJH /NJS
           )
 
           rem avisynth plugins64
-          robocopy deps\\nnedi3 package\\exe_files\\plugins64 /E /NFL /NDL /NJH /NJS
+          robocopy deps\nnedi3 package\exe_files\plugins64 /E /NFL /NDL /NJH /NJS
+
+          rem フィルタプレビューのCLIエンジン(単一実行ファイル)はサーバーと同じ場所へ置く
+          7z e -y -o"%GITHUB_WORKSPACE%\package\exe_files" deps\hwenc_vpp_preview_cli.zip HWEncVppPreviewCLI.exe
+          if not exist package\exe_files\HWEncVppPreviewCLI.exe (
+            echo ERROR: package\exe_files\HWEncVppPreviewCLI.exe がありません。
+            exit /b 1
+          )
 
           rem lsmash tools (muxer_x64.exe -> muxer.exe, timelineeditor_x64.exe -> timelineeditor.exe)
-          for /r deps\\lsmash %%f in (muxer_x64.exe) do copy /y "%%f" package\\exe_files\\muxer.exe
-          for /r deps\\lsmash %%f in (timelineeditor_x64.exe) do copy /y "%%f" package\\exe_files\\timelineeditor.exe
+          for /r deps\lsmash %%f in (muxer_x64.exe) do if exist "%%f" copy /y "%%f" package\exe_files\muxer.exe
+          for /r deps\lsmash %%f in (timelineeditor_x64.exe) do if exist "%%f" copy /y "%%f" package\exe_files\timelineeditor.exe
 
           rem deps (dlls)
-          if exist lib\\x64\\*.dll copy /y lib\\x64\\*.dll package\\exe_files
+          if exist lib\x64\*.dll copy /y lib\x64\*.dll package\exe_files
 
           rem encoders
-          for /r deps\\x264 %%f in (*.exe) do copy /y "%%f" package\\exe_files
-          for /r deps\\x265 %%f in (*.exe) do copy /y "%%f" package\\exe_files
-          for /r deps\\svt %%f in (*.exe) do copy /y "%%f" package\\exe_files
-          for /r deps\\x262 %%f in (*.exe) do copy /y "%%f" package\\exe_files
-          if not exist package\\exe_files\\x262*.exe (
+          for /r deps\x264 %%f in (*.exe) do if exist "%%f" copy /y "%%f" package\exe_files
+          for /r deps\x265 %%f in (*.exe) do if exist "%%f" copy /y "%%f" package\exe_files
+          for /r deps\svt %%f in (*.exe) do if exist "%%f" copy /y "%%f" package\exe_files
+          for /r deps\x262 %%f in (*.exe) do if exist "%%f" copy /y "%%f" package\exe_files
+          if not exist package\exe_files\x262*.exe (
             echo ERROR: x262の実行ファイルをパッケージへ配置できませんでした。
             exit /b 1
           )
 
           rem ffmpeg dlls (search recursively - structure may vary)
-          for /r ffmpeg_lgpl %%d in (avcodec-61.dll avdevice-61.dll avfilter-10.dll avformat-61.dll avutil-59.dll swresample-5.dll swscale-8.dll) do if exist "%%d" copy /y "%%d" package\\exe_files
+          for /r ffmpeg_lgpl %%d in (avcodec-61.dll avdevice-61.dll avfilter-10.dll avformat-61.dll avutil-59.dll swresample-5.dll swscale-8.dll) do if exist "%%d" copy /y "%%d" package\exe_files
           echo --- package contents (after Assemble) ---
           tree /f package
 
+      # nicojk_ass(別リポジトリ)のリリースから、単一のexeだけを取り込む。
+      # 版はここで決める。展開したexeの--versionが版と一致することを確かめる。
+      - name: Add nicojk_ass
+        shell: bash
+        env:
+          NICOJK_ASS_VERSION: "0.03"
+          NICOJK_ASS_REPO: https://github.com/rigaya/nicojk_ass
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 10 -o nicojk_ass.zip \
+            "${NICOJK_ASS_REPO}/releases/download/${NICOJK_ASS_VERSION}/nicojk_ass-${NICOJK_ASS_VERSION}-windows-x64.zip"
+          7z x -y -onicojk_ass_x nicojk_ass.zip
+          test "$(./nicojk_ass_x/nicojk_ass.exe --version | tr -d '\r')" = "nicojk_ass ${NICOJK_ASS_VERSION}"
+          cp nicojk_ass_x/nicojk_ass.exe package/exe_files/
       - name: Create archive
         shell: cmd
         run: |
           cd /d %GITHUB_WORKSPACE%
           rem 廃止済みツールが配布物へ再混入していないことを保証する
-          if exist package\\exe_files\\BatchHashChecker.exe (
-            echo ERROR: package\\exe_files\\BatchHashChecker.exe remains in package.
+          if exist package\exe_files\BatchHashChecker.exe (
+            echo ERROR: package\exe_files\BatchHashChecker.exe remains in package.
             exit /b 1
           )
-          if not exist package\\exe_files\\nicojk_ass.py (
-            echo ERROR: package\\exe_files\\nicojk_ass.py がありません。
-            exit /b 1
-          )
-          if not exist package\\exe_files\\danmaku2ass.py (
-            echo ERROR: package\\exe_files\\danmaku2ass.py がありません。
+          if not exist package\exe_files\nicojk_ass.exe (
+            echo ERROR: package\exe_files\nicojk_ass.exe がありません。
             exit /b 1
           )
           set "PKG_NAME=Amatsukaze_${{ steps.version.outputs.version_name }}.7z"
@@ -306,13 +317,13 @@ jobs:
         id: pack
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Amatsukaze_${{ steps.version.outputs.version_name }}
           path: ${{ steps.pack.outputs.pkg_name }}
 
       - name: Upload Release Asset
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v3
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

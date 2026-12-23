@@ -859,6 +859,10 @@ namespace Amatsukaze.Server
             {
                 profile.Bitrate = new BitrateSetting();
             }
+            if (profile.NicoJKReferenceMode < 0 || profile.NicoJKReferenceMode > 2)
+            {
+                profile.NicoJKReferenceMode = 0;
+            }
             if (profile.NicoJKFormats == null)
             {
                 profile.NicoJKFormats = new bool[4] { true, false, false, false };
@@ -962,6 +966,7 @@ namespace Amatsukaze.Server
             if (tsext != null)
             {
                 yield return tsext;
+                yield return tsext + ".amt_analysis.dat";
             }
             if (withEDCB)
             {
@@ -1412,7 +1417,10 @@ namespace Amatsukaze.Server
             return null;
         }
 
-        public static string FilterToString(FilterSetting filter, Setting setting, bool overrideBitDepth)
+        internal static bool AppliesDeinterlace(FilterSetting filter, bool preview) =>
+            filter.EnableDeinterlace && !(preview && filter.DeinterlaceAlgorithm == DeinterlaceAlgorithm.AutoVfr);
+
+        public static string FilterToString(FilterSetting filter, Setting setting, bool overrideBitDepth, bool preview = false)
         {
             StringBuilder sb = new StringBuilder();
             int svtAv1BitDepth = filter.SvtAv1BitDepth;
@@ -1428,7 +1436,7 @@ namespace Amatsukaze.Server
                 sb.AppendLine("dsrc = AMT_SOURCE");
             }
 
-            if (filter.EnableDeinterlace)
+            if (AppliesDeinterlace(filter, preview))
             {
                 int videoOutPass = 0;
                 if (filter.DeinterlaceAlgorithm == DeinterlaceAlgorithm.D3DVP)
@@ -1452,7 +1460,11 @@ namespace Amatsukaze.Server
                 }
                 else if (filter.DeinterlaceAlgorithm == DeinterlaceAlgorithm.KFM)
                 {
-                    if (filter.KfmFps == FilterFPS.VFR || filter.KfmFps == FilterFPS.VFR30)
+                    if (preview)
+                    {
+                        sb.AppendLine("pass = 0");
+                    }
+                    else if (filter.KfmFps == FilterFPS.VFR || filter.KfmFps == FilterFPS.VFR30)
                     {
                         // VFR
                         sb.AppendLine("pass = Select(AMT_PASS, 1, 2, 3)");

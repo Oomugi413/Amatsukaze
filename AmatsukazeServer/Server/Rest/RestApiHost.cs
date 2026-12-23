@@ -38,6 +38,7 @@ namespace Amatsukaze.Server.Rest
         private readonly LogoAnalyzeService logoAnalyze;
         private readonly LogoPreviewService logoPreview;
         private readonly TrimAdjustService trimAdjust;
+        private readonly FilterPreviewService filterPreview;
         private IHost host;
         private volatile int boundPort;
         private static readonly IntOptionView[] TrimAdjustPreviewScaleModeOptions = new[]
@@ -106,6 +107,9 @@ namespace Amatsukaze.Server.Rest
         }
 
         public RestApiHost(EncodeServer server, RestStateStore state, int port)
+            : this(server, state, port, new FilterPreviewService(state)) { }
+
+        internal RestApiHost(EncodeServer server, RestStateStore state, int port, FilterPreviewService filterPreview)
         {
             this.server = server;
             this.state = state;
@@ -113,6 +117,7 @@ namespace Amatsukaze.Server.Rest
             logoAnalyze = new LogoAnalyzeService(server, state);
             logoPreview = new LogoPreviewService(state);
             trimAdjust = new TrimAdjustService(server, state);
+            this.filterPreview = filterPreview;
         }
 
         // スタンドアロンでは true。サーバー/CLIは指定ポートで失敗したらエラーにする。
@@ -341,14 +346,23 @@ namespace Amatsukaze.Server.Rest
             });
             app.UseCors("LocalCors");
 
-            app.UseBlazorFrameworkFiles();
-            app.UseDefaultFiles();
-            app.UseStaticFiles();
-
             MapEndpoints(app);
-            app.MapFallbackToFile("index.html");
+            ConfigureWebUiFiles(app);
 
             return app;
+        }
+
+        internal static void ConfigureWebUiFiles(WebApplication app)
+        {
+            // Blazor標準の配信は、事前圧縮版を含む _framework に再検証を付ける。
+            app.UseBlazorFrameworkFiles();
+            app.UseDefaultFiles();
+            var revalidate = new StaticFileOptions
+            {
+                OnPrepareResponse = file => file.Context.Response.Headers.CacheControl = "no-cache",
+            };
+            app.UseStaticFiles(revalidate);
+            app.MapFallbackToFile("index.html", revalidate);
         }
 
         public async Task StopAsync(CancellationToken cancellationToken = default)
@@ -407,6 +421,7 @@ namespace Amatsukaze.Server.Rest
         public void Dispose()
         {
             trimAdjust?.Dispose();
+            filterPreview?.Dispose();
             if (host != null)
             {
                 host.Dispose();
@@ -1929,6 +1944,130 @@ namespace Amatsukaze.Server.Rest
                 return Results.NotFound();
             });
 
+            app.MapGet("/api/filter-preview/sources", () => Results.Json(filterPreview.GetSources()));
+
+            app.MapPost("/api/filter-preview/sessions", async (HttpContext context) =>
+            {
+                var data = await context.Request.ReadFromJsonAsync<FilterPreviewSessionRequest>();
+                if (data == null) return Results.BadRequest();
+                try
+                {
+                    ProfileSetting profile = null;
+                    if (!string.IsNullOrEmpty(data.ProfileName))
+                    {
+                        profile = server.GetProfile(data.ProfileName);
+                        if (profile == null) return Results.BadRequest(new { message = "指定されたプロファイルが見つかりません" });
+                    }
+                    var sessionId = await filterPreview.CreateAsync(data.QueueItemId, context.RequestAborted, profile);
+                    return Results.Json(new { sessionId, sourceName = filterPreview.GetSourceName(sessionId) });
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is InvalidOperationException || ex is TimeoutException || ex is System.ComponentModel.Win32Exception) { return Results.BadRequest(new { message = ex.Message }); }
+            });
+            app.MapGet("/api/filter-preview/sessions/{sessionId}/config", async (HttpContext context, string sessionId) =>
+            {
+                try { return Results.Json(await filterPreview.GetConfigurationAsync(sessionId, context.RequestAborted)); }
+                catch (KeyNotFoundException) { return Results.NotFound(); }
+            });
+            app.MapPut("/api/filter-preview/sessions/{sessionId}/config", async (HttpContext context, string sessionId) =>
+            {
+                try
+                {
+                    var node = await System.Text.Json.Nodes.JsonNode.ParseAsync(context.Request.Body, cancellationToken: context.RequestAborted);
+                    // 既存のプロファイルAPIと同じく、XML互換用の拡張情報は編集値から除く。
+                    RemoveExtensionData(node);
+                    var data = node?.Deserialize<FilterPreviewConfigRequest>(CreateRestJsonOptions());
+                    if (data == null) return Results.BadRequest();
+                    var reply = await filterPreview.ConfigureAsync(sessionId, data, context.RequestAborted);
+                    var current = await filterPreview.GetEditedProfileAsync(sessionId, context.RequestAborted);
+                    var filter = data.FilterSetting ?? current.FilterSetting;
+                    var notices = FilterPreviewService.GetNotices(data.FilterOption, filter, ProfileSettingExtensions.GetFilterEncoderOption(current));
+                    return Results.Json(new { info = reply.Metadata, notices });
+                }
+                catch (KeyNotFoundException) { return Results.NotFound(); }
+                catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is InvalidOperationException || ex is JsonException) { return Results.BadRequest(new { message = ex.Message }); }
+            });
+            app.MapPost("/api/filter-preview/sessions/{sessionId}/frame", async (HttpContext context, string sessionId) =>
+            {
+                var data = await context.Request.ReadFromJsonAsync<FilterPreviewFrameRequest>();
+                if (data == null) return Results.BadRequest();
+                try
+                {
+                    var reply = await filterPreview.FrameAsync(sessionId, data, context.RequestAborted);
+                    foreach (var pair in reply.Metadata) context.Response.Headers["X-Filter-Preview-" + pair.Key] = pair.Value;
+                    context.Response.Headers.AccessControlExposeHeaders = string.Join(", ", reply.Metadata.Keys.Select(key => "X-Filter-Preview-" + key));
+                    context.Response.Headers["Cache-Control"] = "no-store";
+                    var payload = reply.Data;
+                    if (data.Format == "yuv")
+                    {
+                        var accepted = context.Request.GetTypedHeaders().AcceptEncoding;
+                        bool Accepts(string name) => accepted?.Any(x => string.Equals(x.Value.Value, name, StringComparison.OrdinalIgnoreCase) && (x.Quality ?? 1) > 0) == true;
+                        if (Accepts("zstd"))
+                        {
+                            var compressed = FilterPreviewCompression.Zstd(payload);
+                            if (compressed != null) { payload = compressed; context.Response.Headers.ContentEncoding = "zstd"; }
+                        }
+                        if (!context.Response.Headers.ContainsKey("Content-Encoding") && Accepts("gzip")) { payload = FilterPreviewCompression.Gzip(payload); context.Response.Headers.ContentEncoding = "gzip"; }
+                        context.Response.Headers.Vary = "Accept-Encoding";
+                    }
+                    return Results.File(payload, data.Format == "png" ? "image/png" : data.Format == "jpeg" ? "image/jpeg" : "application/octet-stream");
+                }
+                catch (KeyNotFoundException) { return Results.NotFound(); }
+                catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is InvalidOperationException) { return Results.BadRequest(new { message = ex.Message }); }
+            });
+            app.MapPost("/api/filter-preview/sessions/{sessionId}/view", async (HttpContext context, string sessionId) =>
+            {
+                try
+                {
+                    var data = await context.Request.ReadFromJsonAsync<FilterPreviewViewRequest>(context.RequestAborted);
+                    if (data == null)
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        return;
+                    }
+                    await FilterPreviewViewEndpoint.WriteAsync(context, (deliver, token) =>
+                        filterPreview.StreamViewAsync(sessionId, data, deliver, token));
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!context.RequestAborted.IsCancellationRequested && !context.Response.HasStarted)
+                        context.Response.StatusCode = StatusCodes.Status409Conflict;
+                    else
+                        context.Abort();
+                }
+                catch (KeyNotFoundException) when (!context.Response.HasStarted)
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is InvalidOperationException || ex is JsonException)
+                {
+                    if (context.Response.HasStarted) context.Abort();
+                    else
+                    {
+                        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                        await context.Response.WriteAsJsonAsync(new { message = ex.Message }, context.RequestAborted);
+                    }
+                }
+            });
+            app.MapPost("/api/filter-preview/sessions/{sessionId}/save", async (HttpContext context, string sessionId) =>
+            {
+                var data = await context.Request.ReadFromJsonAsync<FilterPreviewSaveRequest>();
+                if (data == null) return Results.BadRequest();
+                try
+                {
+                    var edited = await filterPreview.GetEditedProfileAsync(sessionId, context.RequestAborted, data.PreserveCustomFilter);
+                    await server.SaveFilterPreviewProfile(edited, data.Name, data.SaveAs, data.Target);
+                    return Results.Ok();
+                }
+                catch (KeyNotFoundException) { return Results.NotFound(); }
+                catch (Exception ex) when (ex is ArgumentException || ex is IOException || ex is InvalidOperationException) { return Results.BadRequest(new { message = ex.Message }); }
+            });
+            app.MapGet("/api/filter-preview/sessions/{sessionId}/logs", (string sessionId) =>
+            {
+                try { return Results.Json(filterPreview.GetLogs(sessionId)); }
+                catch (KeyNotFoundException) { return Results.NotFound(); }
+            });
+            app.MapDelete("/api/filter-preview/sessions/{sessionId}", (string sessionId) => filterPreview.Close(sessionId) ? Results.Ok() : Results.NotFound());
+
             // Trim調整API
             app.MapPost("/api/trim/sessions", async (HttpRequest request) =>
             {
@@ -2184,13 +2323,13 @@ namespace Amatsukaze.Server.Rest
                     item.IntVideoFileSize.ToString(CultureInfo.InvariantCulture),
                     item.OutFileSize.ToString(CultureInfo.InvariantCulture),
                     ((double)item.OutFileSize / item.SrcFileSize * 100).ToString("F2", CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.TotalSrcFrames ?? 0).ToString(CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.TotalOutFrames ?? 0).ToString(CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.TotalOutUniqueFrames ?? 0).ToString(CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.NotIncludedPer ?? 0).ToString(CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.AvgDiff ?? 0).ToString(CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.MaxDiff ?? 0).ToString(CultureInfo.InvariantCulture),
-                    (item.AudioDiff?.MaxDiffPos ?? 0).ToString(CultureInfo.InvariantCulture)
+                    item.AudioDiff?.TotalSrcFrames.ToString(CultureInfo.InvariantCulture) ?? "",
+                    item.AudioDiff?.TotalOutFrames.ToString(CultureInfo.InvariantCulture) ?? "",
+                    item.AudioDiff?.TotalOutUniqueFrames.ToString(CultureInfo.InvariantCulture) ?? "",
+                    item.AudioDiff?.NotIncludedPer.ToString(CultureInfo.InvariantCulture) ?? "",
+                    item.AudioDiff?.AvgDiff.ToString(CultureInfo.InvariantCulture) ?? "",
+                    item.AudioDiff?.MaxDiff.ToString(CultureInfo.InvariantCulture) ?? "",
+                    item.AudioDiff?.MaxDiffPos.ToString(CultureInfo.InvariantCulture) ?? ""
                 };
                 sb.Append(string.Join(",", row.Select(EscapeCsvField))).Append("\r\n");
             }

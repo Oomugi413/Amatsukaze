@@ -9,9 +9,16 @@ namespace Amatsukaze.Shared
             ProcMode.Batch,
             ProcMode.Test,
             ProcMode.DrcsCheck,
+            ProcMode.FilterAdjust,
             ProcMode.CMCheck,
             ProcMode.TrimAdjust
         };
+
+        public static bool IsAnalysisOnly(this ProcMode mode) =>
+            mode.HasCmAnalysis() || mode == ProcMode.FilterAdjust;
+
+        public static bool HasCmAnalysis(this ProcMode mode) =>
+            mode == ProcMode.CMCheck || mode == ProcMode.TrimAdjust;
 
         public static IReadOnlyList<int> PriorityList { get; } = new[] { 1, 2, 3, 4, 5 };
 
@@ -29,6 +36,8 @@ namespace Amatsukaze.Shared
                     return "CM解析";
                 case ProcMode.TrimAdjust:
                     return "カット調整";
+                case ProcMode.FilterAdjust:
+                    return "フィルタ調整";
                 case ProcMode.AutoBatch:
                     return "自動追加";
                 default:

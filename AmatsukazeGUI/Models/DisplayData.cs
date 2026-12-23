@@ -14,6 +14,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -205,6 +206,12 @@ namespace Amatsukaze.Models
         #endregion
 
         public bool IsComplete { get { return Model.State == QueueState.Complete; } }
+        // 通常とテストはエンコード完了の色を維持し、チェック・解析のみの完了を区別する。
+        public bool IsCheckComplete => IsComplete && (Model.Mode is ProcMode.DrcsCheck or ProcMode.FilterAdjust);
+        public bool IsCmAnalysisComplete => IsComplete && Model.Mode.HasCmAnalysis();
+        private bool IsBatchMode => Model.Mode is ProcMode.Batch or ProcMode.AutoBatch;
+        public bool CanOpenTrimAdjust => Model != null && IsComplete && (IsBatchMode || Model.Mode.HasCmAnalysis());
+        public bool CanOpenFilterAdjust => Model != null && IsComplete && (IsBatchMode || Model.Mode.IsAnalysisOnly());
         public bool IsEncoding { get { return Model.State == QueueState.Encoding; } }
         public bool IsError { get { return Model.State == QueueState.Failed || Model.State == QueueState.PreFailed; } }
         public bool IsPending { get { return Model.State == QueueState.LogoPending; } }
@@ -262,6 +269,8 @@ namespace Amatsukaze.Models
                     case QueueState.Encoding:
                         switch (Model.Mode)
                         {
+                            case ProcMode.FilterAdjust:
+                                return "TS解析中→" + (Model.ConsoleId + 1);
                             case ProcMode.TrimAdjust:
                             case ProcMode.CMCheck:
                                 return "CM解析中→" + (Model.ConsoleId + 1);
@@ -1572,7 +1581,20 @@ namespace Amatsukaze.Models
 
     public class DisplayProfile : ViewModel
     {
+        private byte[] appliedProfile;
         public ProfileSetting Data { get; private set; }
+
+        private byte[] SerializeProfile()
+        {
+            using var stream = new MemoryStream();
+            new DataContractSerializer(typeof(ProfileSetting)).WriteObject(stream, Data);
+            return stream.ToArray();
+        }
+
+        // 通知を出さない入れ子の設定も含めて、サーバー通知を受けた時点の内容を保存する。
+        internal void RememberAppliedProfile() => appliedProfile = SerializeProfile();
+
+        internal bool HasUnappliedChanges() => appliedProfile == null || !appliedProfile.AsSpan().SequenceEqual(SerializeProfile());
 
         public DisplayFilterSetting Filter { get; private set; }
 
@@ -2325,6 +2347,18 @@ namespace Amatsukaze.Models
         }
         #endregion
 
+        #region NicoJKReferenceMode変更通知プロパティ
+        public int NicoJKReferenceMode {
+            get { return Data.NicoJKReferenceMode; }
+            set {
+                if (Data.NicoJKReferenceMode == value)
+                    return;
+                Data.NicoJKReferenceMode = value;
+                RaisePropertyChanged();
+            }
+        }
+        #endregion
+
         #region IgnoreNicoJKError変更通知プロパティ
         public bool IgnoreNicoJKError {
             get { return Data.IgnoreNicoJKError; }
@@ -2554,6 +2588,18 @@ namespace Amatsukaze.Models
                 if (Data.NoRemoveTmp == value)
                     return;
                 Data.NoRemoveTmp = value;
+                RaisePropertyChanged();
+            }
+        }
+        #endregion
+
+        #region EnableAnalysisReuse変更通知プロパティ
+        public bool EnableAnalysisReuse {
+            get { return Data.EnableAnalysisReuse; }
+            set {
+                if (Data.EnableAnalysisReuse == value)
+                    return;
+                Data.EnableAnalysisReuse = value;
                 RaisePropertyChanged();
             }
         }
@@ -4343,6 +4389,20 @@ namespace Amatsukaze.Models
                 if (Model.CopyTrimAVS == value)
                     return;
                 Model.CopyTrimAVS = value;
+                RaisePropertyChanged();
+            }
+        }
+        #endregion
+
+        #region OutputChapterExe変更通知プロパティ
+        public bool OutputChapterExe
+        {
+            get { return Model.OutputChapterExe; }
+            set
+            {
+                if (Model.OutputChapterExe == value)
+                    return;
+                Model.OutputChapterExe = value;
                 RaisePropertyChanged();
             }
         }

@@ -93,6 +93,7 @@ public sealed class RestStateStoreTests
         var dto = Assert.Single(view.Items);
         Assert.Equal(label, dto.StateLabel);
         Assert.Equal(trim, dto.CanTrimAdjust);
+        Assert.Equal(trim, dto.CanFilterAdjust);
         Assert.Equal(active ? 1 : 0, view.Counters.Active);
         Assert.Equal(item.State.ToString(), dto.State);
         Assert.Null(dto.EncodeStart);
@@ -101,16 +102,61 @@ public sealed class RestStateStoreTests
         Assert.Equal(Amatsukaze.Shared.ProcMode.Batch, dto.Mode);
     }
 
-    [Fact]
-    public async Task カット調整モードは完了後に調整可能になる()
+    [Theory]
+    [InlineData(ProcMode.TrimAdjust, true)]
+    [InlineData(ProcMode.CMCheck, true)]
+    [InlineData(ProcMode.FilterAdjust, false)]
+    public async Task 解析タスクのカット調整とフィルタ調整の可否を分ける(ProcMode mode, bool trim)
     {
         var store = new RestStateStore(null!);
         var item = RestQueueTestFixture.Item(1, QueueState.Complete);
-        item.Mode = ProcMode.TrimAdjust;
+        item.Mode = mode;
         await Update(store, UpdateType.Add, item);
         var dto = Assert.Single(store.GetQueueView(null!).Items);
-        Assert.True(dto.CanTrimAdjust);
-        Assert.Equal(Amatsukaze.Shared.ProcMode.TrimAdjust, dto.Mode);
+        Assert.Equal(trim, dto.CanTrimAdjust);
+        Assert.True(dto.CanFilterAdjust);
+        Assert.Equal((Amatsukaze.Shared.ProcMode)mode, dto.Mode);
+        Assert.Equal(trim, item.Mode.HasCmAnalysis());
+        Assert.True(item.Mode.IsAnalysisOnly());
+    }
+
+    [Fact]
+    public async Task フィルタ調整の処理中はTS解析を表示する()
+    {
+        var store = new RestStateStore(null!);
+        var item = RestQueueTestFixture.Item(1, QueueState.Encoding);
+        item.Mode = ProcMode.FilterAdjust;
+        item.ConsoleId = 2;
+        await Update(store, UpdateType.Add, item);
+        var dto = Assert.Single(store.GetQueueView(null!).Items);
+        Assert.Equal("TS解析中→3", dto.StateLabel);
+        Assert.False(dto.CanTrimAdjust);
+        Assert.False(dto.CanFilterAdjust);
+    }
+
+    [Fact]
+    public async Task 新規のフィルタ調整が次の取得前に完了しても連続した通知を返す()
+    {
+        var store = new RestStateStore(null!);
+        var before = store.GetQueueView(null!);
+        var item = RestQueueTestFixture.Item(1, QueueState.Queue);
+        item.Mode = ProcMode.FilterAdjust;
+        await Update(store, UpdateType.Add, item);
+        item.State = QueueState.Complete;
+        await Update(store, UpdateType.Update, item);
+        var delta = store.GetQueueChanges(before.Version);
+        Assert.False(delta.FullSyncRequired);
+        Assert.Collection(delta.Changes,
+            change =>
+            {
+                Assert.Equal(Amatsukaze.Shared.QueueChangeType.Add, change.Type);
+                Assert.False(change.Item!.CanFilterAdjust);
+            },
+            change =>
+            {
+                Assert.Equal(Amatsukaze.Shared.QueueChangeType.Update, change.Type);
+                Assert.True(change.Item!.CanFilterAdjust);
+            });
     }
 
     [Fact]

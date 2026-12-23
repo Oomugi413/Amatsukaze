@@ -435,15 +435,19 @@
                 <TextBlock Grid.Row="17" HorizontalAlignment="Left" Text="フィルタ設定" VerticalAlignment="Center"/>
                 <StackPanel Grid.Row="17" Grid.Column="1" Margin="10,4"
                             IsEnabled="{Binding Model.SelectedProfile.Mpeg2PartialConstraintsEnabled}">
-                    <ComboBox Margin="0,3" Height="22"
-                              ItemsSource="{Binding Model.SelectedProfile.FilterOptions}"
-                              SelectedIndex="{Binding Model.SelectedProfile.FilterOption, Mode=TwoWay}">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding Name}"/>
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="フィルタ調整" Margin="6,3,0,3" Padding="6,0" Height="22"
+                                Click="OpenFilterAdjust" ToolTip="実際の映像でフィルタ設定を調整します。編集中のプロファイルは適用してから開いてください"/>
+                        <ComboBox Margin="0,3" Height="22"
+                                  ItemsSource="{Binding Model.SelectedProfile.FilterOptions}"
+                                  SelectedIndex="{Binding Model.SelectedProfile.FilterOption, Mode=TwoWay}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Name}"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </DockPanel>
                     <ContentPresenter Content="{Binding Model.SelectedProfile.SelectedFilterOption}">
                         <ContentPresenter.Resources>
                             <DataTemplate DataType="{x:Type m:DisplayFilterSetting}">
@@ -641,21 +645,20 @@
                                   IsChecked="{Binding Model.SelectedProfile.IgnoreNicoJKError, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                   IsEnabled="{Binding IsChecked, ElementName=nicoJKCheck}"/>
                     </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,3" IsEnabled="{Binding IsChecked, ElementName=nicoJKCheck}">
+                        <TextBlock Text="アニメの別放送のコメント" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                        <ComboBox ToolTip="アニメの録画について、しょぼいカレンダーで同じ回を放送した別の局を調べ、その局の実況コメントを使います。別の局の録画が見つかれば音声で、なければコメントの内容で時刻を合わせます。" SelectedIndex="{Binding Model.SelectedProfile.NicoJKReferenceMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
+                            <ComboBoxItem Content="使用しない"/>
+                            <ComboBoxItem Content="置き換える"/>
+                            <ComboBoxItem Content="統合する"/>
+                        </ComboBox>
+                    </StackPanel>
                     <CheckBox Grid.Row="1" Content="NicoJKログから優先的にコメントを取得する" Margin="0,3"
                                   IsChecked="{Binding Model.SelectedProfile.NicoJKLog, Mode=TwoWay}"
                                   IsEnabled="{Binding IsChecked, ElementName=nicoJKCheck}">
-                        <CheckBox.Style>
-                            <Style TargetType="CheckBox">
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding Model.Setting.IsServerLinux}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </CheckBox.Style>
                         <CheckBox.ToolTip>
-                            <TextBlock>NicoJKログからのコメント取得は完全にNicoConvAss依存です。
-                            <LineBreak/>NicoConvAss.iniのNicoJK_pathを設定しておいてください。
+                            <TextBlock>nicojk_assを使う場合は、実行ファイルの隣のnicojk_ass.tomlにログフォルダを設定します。
+                            <LineBreak/>NicoConvAssを使う場合は、NicoConvAss.iniのNicoJK_pathを設定します。
                             </TextBlock>
                         </CheckBox.ToolTip>
                     </CheckBox>
@@ -820,6 +823,9 @@
                               IsChecked="{Binding Model.SelectedProfile.SaveProfileText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                     <CheckBox Height="16" Margin="0,3"  Content="一時ファイルを削除せずに残す"
                               IsChecked="{Binding Model.SelectedProfile.NoRemoveTmp, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <CheckBox Height="16" Margin="0,3" Content="解析結果を保存・再利用する"
+                              IsChecked="{Binding Model.SelectedProfile.EnableAnalysisReuse, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                              ToolTip="入力TSと同じディレクトリに解析結果を保存し、次回は一致する結果を再利用します。利用できない場合は通常解析します。" />
                     <CheckBox Margin="0,3"
                               IsChecked="{Binding Model.SelectedProfile.EnablePmtCut, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}">
                         <WrapPanel Orientation="Horizontal">
