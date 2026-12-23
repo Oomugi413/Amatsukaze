@@ -24,10 +24,6 @@ jobs:
     name: Build native (Ubuntu 20.04)
     runs-on: ubuntu-latest
     steps:
-      - name: Prepare image name
-        id: prep
-        run: echo "image_repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nvenc-build" >> "$GITHUB_OUTPUT"
-
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -37,7 +33,7 @@ jobs:
       - name: Build native
         run: |
           # 古いキャッシュを掴まないよう、ベースイメージを明示的に取得する
-          GHCR_OWNER=$(printf '%s' "${{ steps.prep.outputs.image_repo }}" | tr '[:upper:]' '[:lower:]')
+          GHCR_OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           docker pull ghcr.io/${GHCR_OWNER}/amatsukaze-builder:ubuntu2004 || true
           docker build \
             --build-arg GHCR_OWNER="${GHCR_OWNER}" \
@@ -84,10 +80,6 @@ jobs:
     name: Build .NET (Ubuntu 24.04)
     runs-on: ubuntu-latest
     steps:
-      - name: Prepare image name
-        id: prep
-        run: echo "image_repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nvenc-build" >> "$GITHUB_OUTPUT"
-
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -97,7 +89,7 @@ jobs:
       - name: Check wasm-tools workload
         run: |
           # jobs.container は可変タグの古いイメージがrunnerに残る場合があるため、明示的にpullする。
-          GHCR_OWNER=$(printf '%s' "${{ steps.prep.outputs.image_repo }}" | tr '[:upper:]' '[:lower:]')
+          GHCR_OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           docker pull ghcr.io/${GHCR_OWNER}/amatsukaze-builder:ubuntu2404
           # wasm-tools が無いとWebUIが最適化なしで発行され、静かにサイズが増える。
           # ベースイメージ側で入れているので、無い場合はイメージが古い。
@@ -110,7 +102,7 @@ jobs:
 
       - name: Build .NET
         run: |
-          GHCR_OWNER=$(printf '%s' "${{ steps.prep.outputs.image_repo }}" | tr '[:upper:]' '[:lower:]')
+          GHCR_OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           docker run --rm \
             -v "${{ github.workspace }}:/work" \
             ghcr.io/${GHCR_OWNER}/amatsukaze-builder:ubuntu2404 \
@@ -134,10 +126,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Prepare image name
-        id: prep
-        run: echo "image_repo=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nvenc-build" >> "$GITHUB_OUTPUT"
-
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -184,7 +172,7 @@ jobs:
         id: create_pkg
         run: |
           set -euo pipefail
-          GHCR_OWNER=$(printf '%s' "${{ steps.prep.outputs.image_repo }}" | tr '[:upper:]' '[:lower:]')
+          GHCR_OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           # 2つの成果物は内容が重ならないので、同じツリーに重ねるだけでよい
           mkdir -p pkg
           tar -xf parts/native.tar -C pkg
@@ -208,7 +196,7 @@ jobs:
           tar -xJf parts/hwenc_vpp_preview/HWEncVppPreviewCLI_0.02_linux-x64.tar.xz -C pkg/exe_files HWEncVppPreviewCLI
           test -x pkg/exe_files/HWEncVppPreviewCLI
           python3 scripts/check_filter_preview_engine.py pkg/exe_files/HWEncVppPreviewCLI
-          docker pull "ghcr.io/${{ steps.prep.outputs.image_repo }}/amatsukaze-builder:ubuntu2004"
+          docker pull "ghcr.io/${GHCR_OWNER}/amatsukaze-builder:ubuntu2004"
           docker run --rm \
             -v "${{ github.workspace }}:/work" \
             -w /work \
