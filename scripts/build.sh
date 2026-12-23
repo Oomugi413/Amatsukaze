@@ -106,6 +106,19 @@ if [ "${DEPS_ONLY}" = "true" ]; then
     exit 0
 fi
 
+# Linux GUIはOSのPython、PyGObject、GTK 4を使用するため、通常のビルド時には
+# GUI固有の構文検査とGTK非依存テストだけを実行する。
+# --deps-only ではソースが読み取り専用でマウントされる場合があるため実行しない。
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3 コマンドが見つかりません。AmatsukazeLinuxGUIの実行依存を確認してください。"
+    exit 1
+fi
+(
+    cd "${PROJECT_ROOT}" || exit 1
+    python3 -m compileall -q "${PROJECT_ROOT}/AmatsukazeLinuxGUI" || exit 1
+    python3 -m unittest discover -q "${PROJECT_ROOT}/AmatsukazeLinuxGUI/Tests" || exit 1
+) || exit 1
+
 # CPUアーキテクチャの判定 (7-Zip の取得と .NET の publish の双方で使用する)
 SEVENZIP_VER="26.02"
 SEVENZIP_PKG="7z2602"
@@ -340,6 +353,7 @@ mkdir -p "${INSTALL_DIR}/bat"
 mkdir -p "${INSTALL_DIR}/drcs"
 mkdir -p "${INSTALL_DIR}/exe_files"
 mkdir -p "${INSTALL_DIR}/exe_files/plugins64"
+mkdir -p "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI"
 mkdir -p "${INSTALL_DIR}/logo"
 mkdir -p "${INSTALL_DIR}/profile"
 mkdir -p "${INSTALL_DIR}/scripts"
@@ -356,6 +370,19 @@ if [ "${BUILD_NATIVE}" = "true" ]; then
     install -D -t "${INSTALL_DIR}/exe_files" "${BUILD_DIR}/build_ffnk/AmatsukazeGenLogo/AmatsukazeGenLogo"
     install -D -t "${INSTALL_DIR}/exe_files" "${BUILD_DIR}/build_ffnk/Amatsukaze/libAmatsukaze.so"
     install -D -t "${INSTALL_DIR}/exe_files" "${BUILD_DIR}/build_ff612/Amatsukaze/libAmatsukaze2.so"
+    # GTK 4/PyGObject GUI（OSのPythonから実行するため、Python本体へ凍結しない）。
+    # .desktopテンプレートとアイコンはユーザー単位の登録スクリプトから利用する。
+    cp -r "${PROJECT_ROOT}/AmatsukazeLinuxGUI/amatsukaze_linux_gui" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/"
+    # compileallが生成したキャッシュは配布物へ含めない。
+    find "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI" -type d -name __pycache__ -prune -exec rm -rf {} +
+    install -m 755 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/amatsukaze_linux_gui.py" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/amatsukaze_linux_gui.py"
+    install -m 644 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/README.md" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/README.md"
+    install -m 755 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/Packaging/AmatsukazeLinuxGUI.sh" "${INSTALL_DIR}/AmatsukazeLinuxGUI.sh"
+    install -m 755 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/Packaging/AmatsukazeLinuxGUI.sh" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/Packaging/AmatsukazeLinuxGUI.sh"
+    install -m 755 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/Packaging/install-desktop-entry.sh" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/Packaging/install-desktop-entry.sh"
+    install -m 644 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/Packaging/AmatsukazeLinuxGUI.desktop.in" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/Packaging/AmatsukazeLinuxGUI.desktop.in"
+    install -m 644 -D "${PROJECT_ROOT}/AmatsukazeLinuxGUI/Assets/amatsukaze-linux-gui.png" "${INSTALL_DIR}/exe_files/AmatsukazeLinuxGUI/Assets/amatsukaze-linux-gui.png"
+
     # アーカイブ展開用 7-Zip CLI（静的リンク版）
     SEVENZIP_DIR="${INSTALL_DIR}/exe_files/7z"
     SEVENZIP_PATH="${SEVENZIP_DIR}/7zzs"
